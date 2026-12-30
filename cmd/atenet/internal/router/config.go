@@ -52,9 +52,10 @@ const (
 	// configures its dataplane. Only the Envoy dataplane takes configuration
 	// from it; agentgateway is statically configured.
 	ModeIngress Mode = "ingress"
-	// ModeEgress serves actor CONNECTs leaving through the egress gateway.
-	// Nothing else runs: the egress gateway is statically configured, so there
-	// is no xDS server and no Kubernetes client.
+	// ModeEgress serves actor CONNECTs leaving through the egress gateway,
+	// without a Kubernetes client. The egress gateway is statically configured
+	// by default; when preview.GateEgressExtensions is enabled on the Envoy
+	// dataplane, ModeEgress also serves dynamic CDS and ECDS over loopback xDS.
 	ModeEgress Mode = "egress"
 )
 

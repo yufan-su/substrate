@@ -65,6 +65,9 @@ type global
     define can_list_tags: viewer
     define can_list_external_volumes: viewer
 
+    define can_create_egress_extension: owner
+    define can_list_egress_extensions: viewer or egress_gateway
+
     # --- Volume Infrastructure ---
     define can_create_csi_driver: owner
     define can_list_csi_drivers: viewer
@@ -75,6 +78,14 @@ type global
     define can_create_access_policy: owner
     define can_get_access_policy: viewer
     define can_update_access_policy: owner
+
+type egress_extension
+  relations
+    define parent_global: [global]
+
+    define can_get: viewer from parent_global
+    define can_update: owner from parent_global
+    define can_delete: owner from parent_global
 
 # Global-scoped; inherits its roles from global.
 type csi_driver
@@ -112,6 +123,12 @@ type atespace
     define can_get_access_policy: viewer
     define can_update_access_policy: owner
     define can_delete_access_policy: owner
+
+    # The policy binds global extensions. Atespace roles grant no access.
+    define can_create_egress_extension_policy: owner from parent_global
+    define can_get_egress_extension_policy: viewer from parent_global
+    define can_update_egress_extension_policy: owner from parent_global
+    define can_delete_egress_extension_policy: owner from parent_global
 
     # --- 3. Atespace Lifecycle & Container Operations ---
     define can_create_actor: editor

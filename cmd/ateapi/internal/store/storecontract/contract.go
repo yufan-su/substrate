@@ -336,6 +336,7 @@ func RunContractTests(t *testing.T, setup func(t *testing.T) store.Interface) {
 	runWorkerContractTests(t, setup)
 	runWorkerAssignmentContractTests(t, setup)
 	runAtespaceContractTests(t, setup)
+	runEgressExtensionContractTests(t, setup)
 	runCSIDriverContractTests(t, setup)
 	runExternalVolumeClassContractTests(t, setup)
 	runActorTemplateContractTests(t, setup)
@@ -345,6 +346,142 @@ func RunContractTests(t *testing.T, setup func(t *testing.T) store.Interface) {
 	runLeaseContractTests(t, setup)
 	runListOptionsContractTests(t, setup)
 	runUnknownFieldContractTests(t, setup)
+}
+
+func runEgressExtensionContractTests(t *testing.T, setup func(t *testing.T) store.Interface) {
+	t.Helper()
+	create := func(t *testing.T, s store.Interface, name string) *ateapi.EgressExtension {
+		t.Helper()
+		created, err := s.CreateEgressExtension(t.Context(), &ateapi.EgressExtension{
+			Metadata: &ateapi.ResourceMetadata{Name: name},
+			Service:  &ateapi.EgressExtensionService{Namespace: "system", Name: name, Port: 443},
+			Enforce:  &ateapi.EgressExtensionEnforce{MessageTimeoutMillis: 100},
+		})
+		if err != nil {
+			t.Fatalf("CreateEgressExtension(%q): %v", name, err)
+		}
+		return created
+	}
+
+	t.Run("EgressExtension_Pagination", func(t *testing.T) {
+		s := setup(t)
+		ctx := t.Context()
+		second := create(t, s, "second")
+		first := create(t, s, "first")
+		page, err := s.ListEgressExtensions(ctx, store.ListOptions{PageSize: 1})
+		if err != nil || !page.HasNextPage() || len(page.Items) != 1 || !proto.Equal(page.Items[0], first) {
+			t.Fatalf("ListEgressExtensions(first page) = (%v, %v), want %v and a token", page, err, first)
+		}
+		opts := store.ListOptions{PageToken: page.NextPageToken}
+		if _, err := s.ListAtespaces(ctx, opts); !errors.Is(err, store.ErrInvalidPageToken) {
+			t.Errorf("ListAtespaces(extension token) = %v, want ErrInvalidPageToken", err)
+		}
+		if _, err := s.DeleteEgressExtension(ctx, "first", store.PreconditionFrom(first)); err != nil {
+			t.Fatalf("DeleteEgressExtension(first): %v", err)
+		}
+		page, err = s.ListEgressExtensions(ctx, opts)
+		if err != nil || page.HasNextPage() || len(page.Items) != 1 || !proto.Equal(page.Items[0], second) {
+			t.Errorf("ListEgressExtensions(after deleted cursor) = (%v, %v), want %v and no token", page, err, second)
+		}
+	})
+
+	t.Run("EgressExtension_ConcurrentRecreate", func(t *testing.T) {
+		s := setup(t)
+		ctx := t.Context()
+		original := create(t, s, "guard")
+		guard := store.PreconditionFrom(original)
+		var replacement *ateapi.EgressExtension
+		_, err := s.UpdateEgressExtension(ctx, "guard", guard, func(extension *ateapi.EgressExtension) error {
+			if _, err := s.DeleteEgressExtension(ctx, "guard", guard); err != nil {
+				return fmt.Errorf("deleting original: %w", err)
+			}
+			replacement = create(t, s, "guard")
+			extension.Enforce.MessageTimeoutMillis++
+			return nil
+		})
+		if !errors.Is(err, store.ErrVersionConflict) {
+			t.Fatalf("UpdateEgressExtension(concurrent recreation) = %v, want ErrVersionConflict", err)
+		}
+		if _, err := s.DeleteEgressExtension(ctx, "guard", guard); !errors.Is(err, store.ErrUIDConflict) {
+			t.Errorf("DeleteEgressExtension(stale UID) = %v, want ErrUIDConflict", err)
+		}
+		if got, err := s.GetEgressExtension(ctx, "guard"); err != nil || !proto.Equal(got, replacement) {
+			t.Errorf("GetEgressExtension(after recreation) = (%v, %v), want %v", got, err, replacement)
+		}
+	})
+
+	t.Run("EgressExtensionPolicy_Bindings", func(t *testing.T) {
+		s := setup(t)
+		ctx := t.Context()
+		mustCreateAtespace(t, s, "team-a")
+		mustCreateAtespace(t, s, "team-b")
+		registered := map[string]*ateapi.EgressExtension{
+			"first":  create(t, s, "first"),
+			"second": create(t, s, "second"),
+		}
+		input := &ateapi.EgressExtensionPolicy{
+			Metadata: &ateapi.ResourceMetadata{Name: resources.SingletonName},
+			Bindings: []*ateapi.EgressExtensionBinding{{
+				Extension:    &ateapi.ObjectRef{Name: "first"},
+				Destinations: []*ateapi.EgressExtensionDestination{{Hostname: "api.example.org", Port: 443}},
+			}},
+		}
+		validate := func(policy *ateapi.EgressExtensionPolicy, extensions map[string]*ateapi.EgressExtension) error {
+			name := policy.Bindings[0].Extension.Name
+			if len(extensions) != 1 || !proto.Equal(extensions[name], registered[name]) {
+				return fmt.Errorf("resolved registrations for %q = %v, want the referenced registration", name, extensions)
+			}
+			return nil
+		}
+		created, err := s.CreateAtespaceEgressExtensionPolicy(ctx, "team-a", input, validate)
+		if err != nil {
+			t.Fatalf("CreateAtespaceEgressExtensionPolicy(team-a): %v", err)
+		}
+		if _, err := s.CreateAtespaceEgressExtensionPolicy(ctx, "team-b", input, validate); err != nil {
+			t.Fatalf("CreateAtespaceEgressExtensionPolicy(team-b): %v", err)
+		}
+		replace := func(policy *ateapi.EgressExtensionPolicy) error {
+			policy.Bindings[0].Extension.Name = "second"
+			return nil
+		}
+		refused := errors.New("binding refused")
+		guard := store.PreconditionFrom(created)
+		_, err = s.UpdateAtespaceEgressExtensionPolicy(ctx, "team-a", guard, replace, func(*ateapi.EgressExtensionPolicy, map[string]*ateapi.EgressExtension) error {
+			return refused
+		})
+		if !errors.Is(err, refused) {
+			t.Fatalf("UpdateAtespaceEgressExtensionPolicy(refused) = %v, want %v", err, refused)
+		}
+		if got, err := s.GetAtespaceEgressExtensionPolicy(ctx, "team-a"); err != nil || !proto.Equal(got, created) {
+			t.Fatalf("GetAtespaceEgressExtensionPolicy(after refusal) = (%v, %v), want %v", got, err, created)
+		}
+		updated, err := s.UpdateAtespaceEgressExtensionPolicy(ctx, "team-a", guard, replace, validate)
+		if err != nil {
+			t.Fatalf("UpdateAtespaceEgressExtensionPolicy(team-a): %v", err)
+		}
+		if _, err := s.DeleteEgressExtension(ctx, "first", store.Precondition{}); !errors.Is(err, store.ErrFailedPrecondition) {
+			t.Fatalf("DeleteEgressExtension(still bound in team-b) = %v, want ErrFailedPrecondition", err)
+		}
+		if _, err := s.DeleteAtespace(ctx, "team-b", store.Precondition{}); err != nil {
+			t.Fatalf("DeleteAtespace(team-b): %v", err)
+		}
+		mustCreateAtespace(t, s, "team-b")
+		if _, err := s.GetAtespaceEgressExtensionPolicy(ctx, "team-b"); !errors.Is(err, store.ErrNotFound) {
+			t.Errorf("GetAtespaceEgressExtensionPolicy(recreated team-b) = %v, want ErrNotFound", err)
+		}
+		if _, err := s.DeleteEgressExtension(ctx, "first", store.Precondition{}); err != nil {
+			t.Errorf("DeleteEgressExtension(after parent delete): %v", err)
+		}
+		if _, err := s.DeleteAtespaceEgressExtensionPolicy(ctx, "team-a", guard); !errors.Is(err, store.ErrVersionConflict) {
+			t.Fatalf("DeleteAtespaceEgressExtensionPolicy(stale version) = %v, want ErrVersionConflict", err)
+		}
+		if _, err := s.DeleteAtespaceEgressExtensionPolicy(ctx, "team-a", store.PreconditionFrom(updated)); err != nil {
+			t.Fatalf("DeleteAtespaceEgressExtensionPolicy(team-a): %v", err)
+		}
+		if _, err := s.DeleteEgressExtension(ctx, "second", store.Precondition{}); err != nil {
+			t.Errorf("DeleteEgressExtension(after policy delete): %v", err)
+		}
+	})
 }
 
 func runEgressPolicyContractTests(t *testing.T, setup func(t *testing.T) store.Interface) {
@@ -540,6 +677,7 @@ func runListOptionsContractTests(t *testing.T, setup func(t *testing.T) store.In
 			}},
 			{"workers", func(opts store.ListOptions) error { _, err := s.ListWorkers(ctx, opts); return err }},
 			{"csi drivers", func(opts store.ListOptions) error { _, err := s.ListCSIDrivers(ctx, opts); return err }},
+			{"egress_extensions", func(opts store.ListOptions) error { _, err := s.ListEgressExtensions(ctx, opts); return err }},
 		}
 		for _, call := range calls {
 			t.Run(call.name, func(t *testing.T) {
@@ -571,6 +709,7 @@ func runListOptionsContractTests(t *testing.T, setup func(t *testing.T) store.In
 			}},
 			{"workers", func(opts store.ListOptions) error { _, err := s.ListWorkers(ctx, opts); return err }},
 			{"csi drivers", func(opts store.ListOptions) error { _, err := s.ListCSIDrivers(ctx, opts); return err }},
+			{"egress_extensions", func(opts store.ListOptions) error { _, err := s.ListEgressExtensions(ctx, opts); return err }},
 		}
 		for _, call := range calls {
 			t.Run(call.name, func(t *testing.T) {

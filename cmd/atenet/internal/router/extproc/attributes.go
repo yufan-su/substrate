@@ -114,6 +114,18 @@ const (
 	// only when the deciding rule selects one. The MITM chain copies it into
 	// ClientCertFilterStateKey.
 	EgressClientCertKey = "client_cert"
+	// EgressApplyEffectsKey, under EgressMetadataNamespace, marks a request
+	// whose credential injection or client certificate selection was deferred
+	// to run after egress extensions. The request chains copy it into
+	// EgressApplyEffectsFilterStateKey.
+	EgressApplyEffectsKey = "apply_effects"
+	// EgressApplyEffectsFilterStateKey holds the deferred-effects marker on
+	// the request chain so the post-extension injection filter runs only for
+	// requests with applicable effects.
+	EgressApplyEffectsFilterStateKey = "dev.ate.egress.apply_effects"
+	// EgressApplyEffectsFilterStateAttribute is the CEL expression ext_proc
+	// evaluates to read EgressApplyEffectsFilterStateKey back out.
+	EgressApplyEffectsFilterStateAttribute = "filter_state['" + EgressApplyEffectsFilterStateKey + "']"
 
 	// directionAttribute carries the Direction outright, for dataplanes that
 	// have no Envoy filter chain to name. It is set from a dataplane expression,
@@ -163,6 +175,10 @@ const UpstreamDynamicHostFilterStateKey = "envoy.upstream.dynamic_host"
 // EgressClientCertFormat is the set_filter_state format string that reads
 // EgressClientCertKey back out.
 const EgressClientCertFormat = "%DYNAMIC_METADATA(" + EgressMetadataNamespace + ":" + EgressClientCertKey + ")%"
+
+// EgressApplyEffectsFormat is the set_filter_state format string that reads
+// EgressApplyEffectsKey back out.
+const EgressApplyEffectsFormat = "%DYNAMIC_METADATA(" + EgressMetadataNamespace + ":" + EgressApplyEffectsKey + ")%"
 
 // ClientCertFilterStateKey is the filter-state key Envoy's upstream
 // on-demand certificate selector reads the secret name from. It also picks

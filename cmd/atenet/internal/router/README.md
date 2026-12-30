@@ -173,6 +173,8 @@ keys only the router's generated Envoy config reads, which stay in `xds.go`.
 | `dev.ate.actor.uid` | egress | filter state: that UID, which the MITM leg mints the actor's client certificate for |
 | `dev.ate.egress:dial` | egress | dynamic metadata: `name`, which picks the route on the request legs and on the CONNECT leg when a `tcp` rule wins |
 | `dev.ate.egress:host` | egress | dynamic metadata: the name decided on (request `Host` or CONNECT hostname for a winning `tcp` rule), dialed on the port the actor dialed |
+| `dev.ate.egress:apply_effects` | egress | dynamic metadata: `true` when credential injection or client certificate selection is deferred until after egress extensions |
+| `dev.ate.egress.apply_effects` | egress | filter state: copied from `dev.ate.egress:apply_effects` to trigger the post-extension injection pass and mark it for `ext_proc` |
 | `dev.ate.egress.filter_chain` | egress | filter state: the egress-policy module's verdict, which selects the inner filter chain |
 | `dev.ate.extproc.direction` | egress | selects the egress handler for dataplanes without Envoy filter chains |
 | `dev.ate.tunnel.{key,worker,actor,port}` | ingress | filter state: the routing decision carried into `actor_connect` (declared in `xds.go`) |
@@ -220,7 +222,7 @@ selects which:
 | `--mode` | ext_proc handlers | xDS server | Kubernetes access |
 | --- | --- | --- | --- |
 | `ingress` | ingress | yes | yes |
-| `egress` | egress | no | none |
+| `egress` | egress | loopback CDS/ECDS only when `GateEgressExtensions` is enabled | none |
 
 The mux refuses a direction this instance was not started to serve (404) rather
 than falling back to the other handler, which would run the request through the

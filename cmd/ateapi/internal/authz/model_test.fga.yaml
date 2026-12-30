@@ -94,6 +94,10 @@ tuples:
     relation: api_server_sidecar
     object: global:root
 
+  - user: global:root
+    relation: parent_global
+    object: egress_extension:guard
+
   # CSI driver (csi-nfs linked to global:root)
   - user: global:root
     relation: parent_global
@@ -706,3 +710,85 @@ tests:
         assertions:
           can_get: false
           can_delete: false
+
+  - name: 12. Egress Extensions and Policies (Global Roles Only)
+    check:
+      - user: user:carol # Global owner
+        object: global:root
+        assertions:
+          can_create_egress_extension: true
+          can_list_egress_extensions: true
+      - user: user:carol
+        object: egress_extension:guard
+        assertions:
+          can_get: true
+          can_update: true
+          can_delete: true
+      - user: user:carol
+        object: atespace:space-1
+        assertions:
+          can_create_egress_extension_policy: true
+          can_get_egress_extension_policy: true
+          can_update_egress_extension_policy: true
+          can_delete_egress_extension_policy: true
+      - user: user:frank # Global viewer
+        object: global:root
+        assertions:
+          can_create_egress_extension: false
+          can_list_egress_extensions: true
+      - user: user:frank
+        object: egress_extension:guard
+        assertions:
+          can_get: true
+          can_update: false
+          can_delete: false
+      - user: user:frank
+        object: atespace:space-1
+        assertions:
+          can_create_egress_extension_policy: false
+          can_get_egress_extension_policy: true
+          can_update_egress_extension_policy: false
+          can_delete_egress_extension_policy: false
+      - user: user:alice # Atespace owner
+        object: global:root
+        assertions:
+          can_create_egress_extension: false
+          can_list_egress_extensions: false
+      - user: user:alice
+        object: egress_extension:guard
+        assertions:
+          can_get: false
+          can_update: false
+          can_delete: false
+      - user: user:alice
+        object: atespace:space-1
+        assertions:
+          can_create_egress_extension_policy: false
+          can_get_egress_extension_policy: false
+          can_update_egress_extension_policy: false
+          can_delete_egress_extension_policy: false
+      - user: user:bob # Atespace editor
+        object: atespace:space-1
+        assertions:
+          can_create_egress_extension_policy: false
+          can_get_egress_extension_policy: false
+          can_update_egress_extension_policy: false
+          can_delete_egress_extension_policy: false
+      - user: user:sys-egress # Gateway
+        object: global:root
+        assertions:
+          can_create_egress_extension: false
+          can_list_egress_extensions: true
+      - user: user:sys-egress
+        object: egress_extension:guard
+        assertions:
+          can_get: false
+          can_update: false
+          can_delete: false
+      - user: user:sys-egress
+        object: atespace:space-1
+        assertions:
+          can_create_egress_extension_policy: false
+          can_get_egress_extension_policy: false
+          can_update_egress_extension_policy: false
+          can_delete_egress_extension_policy: false

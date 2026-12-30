@@ -36,6 +36,7 @@ import (
 	"go.ate.dev/substrate/cmd/ate-setup/internal/images"
 	"go.ate.dev/substrate/cmd/ate-setup/internal/kustomize"
 	"go.ate.dev/substrate/cmd/ate-setup/internal/log"
+	"go.ate.dev/substrate/internal/preview"
 )
 
 const (
@@ -304,6 +305,18 @@ func (e *Env) atenetEgressManifestPath() string {
 	return e.Cfg.Manifest("atenet-egress.yaml")
 }
 
+// egressExtensionsEnabled reports whether the EgressExtensions preview gate is active.
+func (e *Env) egressExtensionsEnabled() bool {
+	if e == nil || e.Cfg == nil {
+		return false
+	}
+	gates, err := preview.New(e.Cfg.PreviewGates...)
+	if err != nil {
+		return false
+	}
+	return gates.IsEnabled(preview.GateEgressExtensions)
+}
+
 // renderAtenetEgressManifest produces the atenet egress manifest.
 func (e *Env) renderAtenetEgressManifest(ctx context.Context, providers []config.CredentialProvider) ([]byte, error) {
 	general := e.Cfg.AdditionalEgressExtprocService != ""
@@ -340,13 +353,18 @@ func (e *Env) renderAtenetEgressManifest(ctx context.Context, providers []config
 		return e.ResolveManifestBytes(ctx, raw)
 	}
 
+	extensions := e.egressExtensionsEnabled()
+	if extensions && general {
+		return nil, fmt.Errorf("cannot combine --experimental-additional-egress-extproc-service with preview gate %s", preview.GateEgressExtensions)
+	}
+
 	imageReference, err := e.dockerfileImage(ctx, images.EnvoyDataplane)
 	if err != nil {
 		return nil, err
 	}
 
-	// The general additional-ext_proc filter and egress credential injection are
-	// independent splices with their own markers, so compose them. The cordon
+	// The general additional-ext_proc filter, egress extensions, and egress
+	// credential injection use independent markers, so compose them. The cordon
 	// render comes last, over the spliced stream, so the node pinning reaches
 	// every variant.
 	var raw []byte
@@ -357,6 +375,12 @@ func (e *Env) renderAtenetEgressManifest(ctx context.Context, providers []config
 	}
 	if err != nil {
 		return nil, err
+	}
+	if extensions {
+		raw, err = patchAtenetEgressExtensions(raw)
+		if err != nil {
+			return nil, err
+		}
 	}
 	raw, err = e.patchAtenetEgressInject(raw, providers)
 	if err != nil {
@@ -749,6 +773,172 @@ func emitAdditionalEgressExtprocCluster(address, port, serverName string) string
               port_value: %s`, additionalEgressExtprocCluster, serverName, serverName, additionalEgressExtprocCluster, address, port)
 }
 
+// patchAtenetEgressExtensions splices the Envoy CDS/ECDS egress extension slots
+// and post-extension credential injection filters into atenet-egress.yaml.
+func patchAtenetEgressExtensions(raw []byte) ([]byte, error) {
+	mitmAttrs := []string{
+		"xds.filter_chain_name",
+		"filter_state['dev.ate.actor.identity']",
+		"filter_state['dev.ate.actor.uid']",
+		"filter_state['dev.ate.connect.authority']",
+		"connection.requested_server_name",
+		"filter_state['dev.ate.egress.apply_effects']",
+	}
+	cleartextAttrs := []string{
+		"xds.filter_chain_name",
+		"filter_state['dev.ate.actor.identity']",
+		"filter_state['dev.ate.actor.uid']",
+		"filter_state['dev.ate.connect.authority']",
+		"filter_state['dev.ate.egress.apply_effects']",
+	}
+	splices := []struct {
+		marker string
+		block  string
+	}{
+		{"#ATE_EGRESS_EXTENSIONS_DYNAMIC_RESOURCES", emitEgressExtensionsDynamicResources()},
+		{"#ATE_EGRESS_EXTENSIONS_MITM_FILTERS", emitEgressExtensionFilters("egress_inject_mitm", mitmAttrs)},
+		{"#ATE_EGRESS_EXTENSIONS_CLEARTEXT_FILTERS", emitEgressExtensionFilters("egress_inject_cleartext", cleartextAttrs)},
+		{"#ATE_EGRESS_EXTENSIONS_XDS_CLUSTER", emitEgressExtensionsXDSCluster()},
+	}
+	var err error
+	for _, s := range splices {
+		raw, err = replaceManifestMarker(raw, s.marker, s.block)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return raw, nil
+}
+
+func emitEgressExtensionsDynamicResources() string {
+	return `dynamic_resources:
+  cds_config:
+    resource_api_version: V3
+    api_config_source:
+      api_type: GRPC
+      transport_api_version: V3
+      grpc_services:
+      - envoy_grpc:
+          cluster_name: egress_xds`
+}
+
+func emitEgressExtensionFilters(statPrefix string, requestAttributes []string) string {
+	var attrs strings.Builder
+	for _, attr := range requestAttributes {
+		fmt.Fprintf(&attrs, "\n                    - %s", attr)
+	}
+	return fmt.Sprintf(`- name: envoy.filters.http.set_filter_state
+  typed_config:
+    "@type": type.googleapis.com/envoy.extensions.filters.http.set_filter_state.v3.Config
+    on_request_headers:
+    - object_key: dev.ate.egress.apply_effects
+      factory_key: envoy.string
+      skip_if_empty: true
+      format_string:
+        text_format_source:
+          inline_string: "%%DYNAMIC_METADATA(dev.ate.egress:apply_effects)%%"
+        omit_empty_values: true
+- name: egress_extension_enforce
+  config_discovery:
+    config_source:
+      resource_api_version: V3
+      api_config_source:
+        api_type: GRPC
+        transport_api_version: V3
+        grpc_services:
+        - envoy_grpc:
+            cluster_name: egress_xds
+    type_urls:
+    - type.googleapis.com/envoy.extensions.filters.http.ext_proc.v3.ExternalProcessor
+    - type.googleapis.com/envoy.extensions.filters.http.header_mutation.v3.HeaderMutation
+    apply_default_config_without_warming: true
+    default_config:
+      "@type": type.googleapis.com/envoy.extensions.filters.http.header_mutation.v3.HeaderMutation
+- name: egress_extension_observe
+  config_discovery:
+    config_source:
+      resource_api_version: V3
+      api_config_source:
+        api_type: GRPC
+        transport_api_version: V3
+        grpc_services:
+        - envoy_grpc:
+            cluster_name: egress_xds
+    type_urls:
+    - type.googleapis.com/envoy.extensions.filters.http.ext_proc.v3.ExternalProcessor
+    - type.googleapis.com/envoy.extensions.filters.http.header_mutation.v3.HeaderMutation
+    apply_default_config_without_warming: true
+    default_config:
+      "@type": type.googleapis.com/envoy.extensions.filters.http.header_mutation.v3.HeaderMutation
+- name: envoy.filters.http.composite
+  typed_config:
+    "@type": type.googleapis.com/envoy.extensions.filters.http.composite.v3.Composite
+    matcher:
+      matcher_list:
+        matchers:
+        - predicate:
+            single_predicate:
+              input:
+                name: filter_state
+                typed_config:
+                  "@type": type.googleapis.com/envoy.extensions.matching.common_inputs.network.v3.FilterStateInput
+                  key: dev.ate.egress.apply_effects
+              value_match:
+                exact: "true"
+          on_match:
+            action:
+              name: composite-action
+              typed_config:
+                "@type": type.googleapis.com/envoy.extensions.filters.http.composite.v3.ExecuteFilterAction
+                typed_config:
+                  name: envoy.filters.http.ext_proc
+                  typed_config:
+                    "@type": type.googleapis.com/envoy.extensions.filters.http.ext_proc.v3.ExternalProcessor
+                    stat_prefix: %s
+                    grpc_service:
+                      envoy_grpc:
+                        cluster_name: ext_proc_server
+                      timeout: 5s
+                    failure_mode_allow: false
+                    message_timeout: 5s
+                    request_attributes:%s
+                    processing_mode:
+                      request_header_mode: SEND
+                      response_header_mode: SKIP
+                      request_body_mode: NONE
+                      response_body_mode: NONE
+                      request_trailer_mode: SKIP
+                      response_trailer_mode: SKIP
+                    mutation_rules:
+                      disallow_system: true
+                      disallow_is_error: true
+                    metadata_options:
+                      receiving_namespaces:
+                        untyped:
+                        - dev.ate.egress`, statPrefix, attrs.String())
+}
+
+func emitEgressExtensionsXDSCluster() string {
+	return `- name: egress_xds
+  type: STATIC
+  lb_policy: ROUND_ROBIN
+  connect_timeout: 1s
+  typed_extension_protocol_options:
+    envoy.extensions.upstreams.http.v3.HttpProtocolOptions:
+      "@type": type.googleapis.com/envoy.extensions.upstreams.http.v3.HttpProtocolOptions
+      explicit_http_config:
+        http2_protocol_options: {}
+  load_assignment:
+    cluster_name: egress_xds
+    endpoints:
+    - lb_endpoints:
+      - endpoint:
+          address:
+            socket_address:
+              address: 127.0.0.1
+              port_value: 18000`
+}
+
 // checkEgressUpstreamCABundle refuses a bundle that is missing or is not a
 // PEM bundle of X.509 certificates. The gateway pod cannot start without the
 // ConfigMap key, and Envoy fails every HTTPS origin when it cannot load the
@@ -830,7 +1020,7 @@ func (e *Env) applyAtenetEgress(ctx context.Context, providers []config.Credenti
 		return err
 	}
 
-	if running && (e.Cfg.AdditionalEgressExtprocService != "" || len(providers) > 0 || e.Cfg.EgressPEPCacheTTLSet) {
+	if running && (e.Cfg.AdditionalEgressExtprocService != "" || len(providers) > 0 || e.Cfg.EgressPEPCacheTTLSet || e.egressExtensionsEnabled()) {
 		if err := e.Kube.RolloutRestartDeployment(ctx, e.Namespace(), "atenet-egress", time.Now()); err != nil {
 			return err
 		}

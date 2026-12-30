@@ -26,6 +26,7 @@ import (
 	envoy_type "github.com/envoyproxy/go-control-plane/envoy/type/v3"
 	"golang.org/x/net/http/httpguts"
 
+	"go.ate.dev/substrate/api/ateapi/v1"
 	"go.ate.dev/substrate/cmd/atenet/internal/router/extproc"
 	"go.ate.dev/substrate/internal/egresspolicy"
 	"go.ate.dev/substrate/internal/resources"
@@ -111,6 +112,33 @@ func (h *Handler) handleRequest(ctx context.Context, md *extproc.RequestMetadata
 		slog.WarnContext(ctx, "egress denied: no rule allows the destination", attrs(decision)...)
 		return extproc.Result{}, extproc.NewReqError(envoy_type.StatusCode_Forbidden, deniedBody)
 	}
+	answer := map[string]string{
+		extproc.EgressDialKey:     extproc.EgressDialName,
+		extproc.EgressDialHostKey: dialHost(dest),
+	}
+	applyEffectsPhase := h.deferEffects && md.Attribute(extproc.EgressApplyEffectsFilterStateAttribute) == "true"
+	if !applyEffectsPhase && h.deferEffects && hasApplicableEffects(md.Headers, decision.Effects, decision.TLSEffects) {
+		answer[extproc.EgressApplyEffectsKey] = "true"
+		if slog.Default().Enabled(ctx, slog.LevelDebug) {
+			slog.DebugContext(ctx, "egress allowed; effects deferred", attrs(decision)...)
+		}
+		res := allow()
+		// ext_proc only honors the clear when the response also carries a header
+		// mutation, on the assumption that nothing else can move a route, so an
+		// empty one goes along.
+		res.Response.Response.ClearRouteCache = true
+		res.Response.Response.HeaderMutation = &extprocv3.HeaderMutation{}
+		if decrypted {
+			dynamicMetadata, err := metadataAnswerWithRules(answer, policy.Rules())
+			if err != nil {
+				return extproc.Result{}, err
+			}
+			res.DynamicMetadata = dynamicMetadata
+		} else {
+			res.DynamicMetadata = metadataAnswer(answer)
+		}
+		return res, nil
+	}
 	effectsCtx, cancel := context.WithTimeout(ctx, injectionTimeout)
 	defer cancel()
 	actorUID := md.Attribute(extproc.ActorUIDFilterStateAttribute)
@@ -122,10 +150,6 @@ func (h *Handler) handleRequest(ctx context.Context, md *extproc.RequestMetadata
 	if err != nil {
 		return extproc.Result{}, err
 	}
-	answer := map[string]string{
-		extproc.EgressDialKey:     extproc.EgressDialName,
-		extproc.EgressDialHostKey: dialHost(dest),
-	}
 	if clientCert != nil {
 		answer[extproc.EgressClientCertKey] = string(clientCert.name)
 	}
@@ -134,11 +158,15 @@ func (h *Handler) handleRequest(ctx context.Context, md *extproc.RequestMetadata
 			slog.Int("injectedHeaders", len(injected)), slog.String("clientCert", answer[extproc.EgressClientCertKey]))...)
 	}
 	res := allow()
+	res.Response.Response.HeaderMutation = &extprocv3.HeaderMutation{SetHeaders: injected}
+	if applyEffectsPhase {
+		res.DynamicMetadata = metadataAnswer(answer)
+		return res, nil
+	}
 	// ext_proc only honors the clear when the response also carries a header
 	// mutation, on the assumption that nothing else can move a route, so an
 	// empty one goes along — carrying any injected credential headers.
 	res.Response.Response.ClearRouteCache = true
-	res.Response.Response.HeaderMutation = &extprocv3.HeaderMutation{SetHeaders: injected}
 	if decrypted {
 		dynamicMetadata, err := metadataAnswerWithRules(answer, policy.Rules())
 		if err != nil {
@@ -149,6 +177,20 @@ func (h *Handler) handleRequest(ctx context.Context, md *extproc.RequestMetadata
 		res.DynamicMetadata = metadataAnswer(answer)
 	}
 	return res, nil
+}
+
+// hasApplicableEffects reports whether a rule's client certificate or header
+// replacements apply to a request with lowercased headers.
+func hasApplicableEffects(headers map[string]string, effects *ateapi.HttpRuleEffects, tlsEffects *ateapi.HttpsUpstreamTlsEffects) bool {
+	if tlsEffects.GetClientCertificate() != nil {
+		return true
+	}
+	for _, inj := range effects.GetReplaceHeaders() {
+		if _, ok := headers[strings.ToLower(inj.GetHeader())]; ok {
+			return true
+		}
+	}
+	return false
 }
 
 // dialHost is the name dest was decided on, for Envoy's forward proxy to dial

@@ -44,6 +44,9 @@ type AtenetDataplane interface {
 	// SupportsIngressCache reports whether the dataplane implements the
 	// IngressCache preview gate.
 	SupportsIngressCache() bool
+	// SupportsEgressExtensions reports whether the dataplane implements the
+	// EgressExtensions preview gate.
+	SupportsEgressExtensions() bool
 }
 
 // EgressConnectStats holds the delta of egress CONNECT connections and requests
@@ -102,6 +105,8 @@ func isEgressPolicyDenied(status int, body string) bool {
 func (envoyAtenetDataplane) PlatformMetricPrefixes(prefixes []string) []string { return prefixes }
 
 func (envoyAtenetDataplane) SupportsIngressCache() bool { return true }
+
+func (envoyAtenetDataplane) SupportsEgressExtensions() bool { return true }
 
 func (envoyAtenetDataplane) RouteDurationSeen(_ context.Context, collectorScrape string) (bool, error) {
 	return len(MissingPlatformMetrics(collectorScrape, []string{"atenet_router_route_duration"})) == 0, nil
@@ -248,6 +253,9 @@ func (agentGatewayAtenetDataplane) EgressRequestStats(_, _ string) EgressRequest
 // AgentGateway resolves every request through its own routing and has no
 // ingress-cache filter.
 func (agentGatewayAtenetDataplane) SupportsIngressCache() bool { return false }
+
+// AgentGateway does not run Envoy egress ext_proc extensions.
+func (agentGatewayAtenetDataplane) SupportsEgressExtensions() bool { return false }
 
 type agentGatewayParkingObserver struct{}
 

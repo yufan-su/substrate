@@ -221,6 +221,7 @@ func (s *RouterServer) Run(ctx context.Context) error {
 		s.ingressHandler = ingress.New(s.apiClient, parkCfg, parkMetrics)
 		handlers[s.ingressHandler.Direction()] = s.ingressHandler
 	}
+	egressExtensionsEnabled := s.cfg.Mode.ServesEgress() && s.cfg.atenetRouter() == atenetRouterEnvoy && s.cfg.Gates.IsEnabled(preview.GateEgressExtensions)
 	if s.cfg.Mode.ServesEgress() {
 		// Load the actor-identity CA up front so a missing or unusable bundle
 		// fails startup, rather than turning into a 503 on the first actor
@@ -275,7 +276,11 @@ func (s *RouterServer) Run(ctx context.Context) error {
 		if s.cfg.ClientCertSDSPath != "" {
 			clientCerts = egress.NewClientCertificates(s.apiClient)
 		}
-		egressHandler := egress.New(s.apiClient, loadActorIdentityRoots, s.cfg.EgressPolicyCacheTTL, providers, actorJWTs, tokenBroker, clientCerts)
+		var egressOpts []egress.Option
+		if egressExtensionsEnabled {
+			egressOpts = append(egressOpts, egress.WithDeferEffects(true))
+		}
+		egressHandler := egress.New(s.apiClient, loadActorIdentityRoots, s.cfg.EgressPolicyCacheTTL, providers, actorJWTs, tokenBroker, clientCerts, egressOpts...)
 		handlers[egressHandler.Direction()] = egressHandler
 	}
 
@@ -300,9 +305,32 @@ func (s *RouterServer) Run(ctx context.Context) error {
 		defer statusListener.Close()
 	}
 
+	// Bound before the background servers below start, so a bad listen address
+	// fails startup without leaving them running.
+	var (
+		egressXDS    *EgressExtensionXDSServer
+		egressXDSLis net.Listener
+	)
+	if egressExtensionsEnabled {
+		egressXDS = NewEgressExtensionXDSServer(s.apiClient)
+		if _, err := egressXDS.UpdateExtensions(ctx, nil); err != nil {
+			return fmt.Errorf("building initial egress extension xDS snapshot: %w", err)
+		}
+		xdsHost := s.cfg.ExtprocAddr
+		if xdsHost == "" {
+			xdsHost = "127.0.0.1"
+		}
+		xdsAddr := net.JoinHostPort(xdsHost, strconv.Itoa(s.cfg.XdsPort))
+		egressXDSLis, err = net.Listen("tcp", xdsAddr)
+		if err != nil {
+			return fmt.Errorf("failed to listen on egress xDS address %q: %w", xdsAddr, err)
+		}
+		defer egressXDSLis.Close()
+	}
+
 	// The ingress control plane — the xDS server — configures the *ingress*
-	// dataplane. The egress gateway is statically configured, so an egress-only
-	// instance does not run it.
+	// dataplane. The egress gateway is statically configured unless
+	// GateEgressExtensions enables dynamic CDS/ECDS serving below.
 	if s.cfg.Mode.ServesIngress() {
 		if err := s.startDataplane(ctx, g, parkCfg, sampling.RootSamplingPercent()); err != nil {
 			return err
@@ -343,6 +371,19 @@ func (s *RouterServer) Run(ctx context.Context) error {
 			<-ctx.Done()
 			sdsServer.Stop()
 			return nil
+		})
+	}
+	if egressXDS != nil {
+		slog.InfoContext(ctx, "Starting egress extension xDS server", slog.String("address", egressXDSLis.Addr().String()))
+		g.Go(func() error {
+			if err := egressXDS.Serve(ctx, egressXDSLis); err != nil {
+				extprocGRPC.Stop()
+				return fmt.Errorf("serving egress extension xDS: %w", err)
+			}
+			return nil
+		})
+		g.Go(func() error {
+			return egressXDS.RunSyncLoop(ctx)
 		})
 	}
 	g.Go(func() error {

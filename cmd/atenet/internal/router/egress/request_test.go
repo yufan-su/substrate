@@ -17,6 +17,7 @@ package egress
 import (
 	"context"
 	"maps"
+	"strings"
 	"testing"
 	"time"
 
@@ -27,6 +28,7 @@ import (
 	"google.golang.org/protobuf/types/known/structpb"
 
 	"go.ate.dev/substrate/api/ateapi/v1"
+	"go.ate.dev/substrate/api/credprovider/v1"
 	"go.ate.dev/substrate/cmd/atenet/internal/router/extproc"
 	"go.ate.dev/substrate/internal/egresspolicy"
 )
@@ -150,6 +152,12 @@ func dialOf(res extproc.Result) string {
 // answer said nothing.
 func hostOf(res extproc.Result) string {
 	return res.DynamicMetadata.GetFields()[extproc.EgressMetadataNamespace].GetStructValue().GetFields()[extproc.EgressDialHostKey].GetStringValue()
+}
+
+// applyEffectsOf reads the deferred-effects flag from an allowed request, or
+// "" when absent.
+func applyEffectsOf(res extproc.Result) string {
+	return res.DynamicMetadata.GetFields()[extproc.EgressMetadataNamespace].GetStructValue().GetFields()[extproc.EgressApplyEffectsKey].GetStringValue()
 }
 
 // wantDial checks an allowed request's answer: the dial the routes match on,
@@ -568,4 +576,337 @@ func TestCanceledCallerIsNotAPolicyFailure(t *testing.T) {
 	err := <-done
 	close(client.policyGate)
 	wantStatus(t, err, envoy_type.StatusCode_RequestTimeout)
+}
+
+func TestDeferEffectsPhase1(t *testing.T) {
+	mixedCasePolicy := &ateapi.EgressPolicy{Rules: []*ateapi.EgressRule{{Https: &ateapi.HttpsRule{
+		Hostnames: []string{"api.example.com"},
+		Effects: &ateapi.HttpRuleEffects{ReplaceHeaders: []*ateapi.CredentialHeader{{
+			Header: "X-Api-Key", CredentialUri: "ate-secret://k8s/default/token",
+		}}},
+	}}}}
+
+	tests := []struct {
+		name         string
+		leg          string
+		policy       *ateapi.EgressPolicy
+		authority    string
+		headers      map[string]string
+		deferEffects bool
+		wantStatus   envoy_type.StatusCode // 0 means allowed
+		wantDefer    bool
+		wantInjected bool
+	}{
+		{
+			name:         "MITM header replace deferred",
+			leg:          extproc.EgressTLSMITMFilterChainName,
+			policy:       credentialInjectionPolicySample("api.example.com"),
+			authority:    "api.example.com",
+			headers:      map[string]string{"authorization": "Bearer placeholder"},
+			deferEffects: true,
+			wantDefer:    true,
+		},
+		{
+			name:         "MITM mixed-case header replace deferred",
+			leg:          extproc.EgressTLSMITMFilterChainName,
+			policy:       mixedCasePolicy,
+			authority:    "api.example.com",
+			headers:      map[string]string{"x-api-key": "placeholder"},
+			deferEffects: true,
+			wantDefer:    true,
+		},
+		{
+			name:         "cleartext header replace deferred",
+			leg:          extproc.EgressCleartextFilterChainName,
+			policy:       cleartextInjectionPolicy("api.example.com"),
+			authority:    "api.example.com",
+			headers:      map[string]string{"authorization": "Bearer placeholder"},
+			deferEffects: true,
+			wantDefer:    true,
+		},
+		{
+			name:         "MITM client cert deferred",
+			leg:          extproc.EgressTLSMITMFilterChainName,
+			policy:       clientCertPolicy(actorCertSource()),
+			authority:    "api.example.com",
+			deferEffects: true,
+			wantDefer:    true,
+		},
+		{
+			name:         "MITM missing placeholder header is not deferred",
+			leg:          extproc.EgressTLSMITMFilterChainName,
+			policy:       credentialInjectionPolicySample("api.example.com"),
+			authority:    "api.example.com",
+			deferEffects: true,
+		},
+		{
+			name:         "cleartext missing placeholder header is not deferred",
+			leg:          extproc.EgressCleartextFilterChainName,
+			policy:       cleartextInjectionPolicy("api.example.com"),
+			authority:    "api.example.com",
+			deferEffects: true,
+		},
+		{
+			name:         "MITM effect-free rule is not deferred",
+			leg:          extproc.EgressTLSMITMFilterChainName,
+			policy:       httpsPolicy("api.example.com"),
+			authority:    "api.example.com",
+			headers:      map[string]string{"authorization": "Bearer placeholder"},
+			deferEffects: true,
+		},
+		{
+			name:         "cleartext effect-free rule is not deferred",
+			leg:          extproc.EgressCleartextFilterChainName,
+			policy:       httpPolicy("api.example.com"),
+			authority:    "api.example.com",
+			headers:      map[string]string{"authorization": "Bearer placeholder"},
+			deferEffects: true,
+		},
+		{
+			name:         "defer disabled injects immediately",
+			leg:          extproc.EgressTLSMITMFilterChainName,
+			policy:       credentialInjectionPolicySample("api.example.com"),
+			authority:    "api.example.com",
+			headers:      map[string]string{"authorization": "Bearer placeholder"},
+			deferEffects: false,
+			wantInjected: true,
+		},
+		{
+			name:         "denied MITM request does not defer",
+			leg:          extproc.EgressTLSMITMFilterChainName,
+			policy:       credentialInjectionPolicySample("api.example.com"),
+			authority:    "evil.example",
+			headers:      map[string]string{"authorization": "Bearer placeholder"},
+			deferEffects: true,
+			wantStatus:   envoy_type.StatusCode_Forbidden,
+		},
+		{
+			name:         "denied cleartext request does not defer",
+			leg:          extproc.EgressCleartextFilterChainName,
+			policy:       cleartextInjectionPolicy("api.example.com"),
+			authority:    "evil.example",
+			headers:      map[string]string{"authorization": "Bearer placeholder"},
+			deferEffects: true,
+			wantStatus:   envoy_type.StatusCode_Forbidden,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			client := newCertMockClient(t, tc.policy)
+			provider := &fakeProvider{resp: bearerTokenResponse("s3cr3t")}
+			providers := map[string]credprovider.CredentialProviderClient{injectionProviderName: provider}
+			h := New(client, nil, 0, providers, nil, nil, NewClientCertificates(client), WithDeferEffects(tc.deferEffects))
+
+			md := innerMetadata(tc.leg, "GET", tc.authority, nil)
+			maps.Copy(md.Headers, tc.headers)
+			res, err := h.HandleRequestHeaders(context.Background(), md)
+
+			if tc.wantStatus != 0 {
+				wantStatus(t, err, tc.wantStatus)
+				if provider.got != nil {
+					t.Errorf("provider was called for denied request: %v", provider.got)
+				}
+				if calls := client.certCalls.Load(); calls != 0 {
+					t.Errorf("MintActorCertificate calls = %d, want 0", calls)
+				}
+				return
+			}
+
+			wantDial(t, res, err, extproc.EgressDialName)
+			if got := hostOf(res); got != tc.authority {
+				t.Errorf("host = %q, want %q", got, tc.authority)
+			}
+
+			answerFields := res.DynamicMetadata.GetFields()[extproc.EgressMetadataNamespace].GetStructValue().GetFields()
+			_, hasApplyEffects := answerFields[extproc.EgressApplyEffectsKey]
+			if tc.wantDefer {
+				if got := applyEffectsOf(res); got != "true" {
+					t.Errorf("%s = %q, want %q", extproc.EgressApplyEffectsKey, got, "true")
+				}
+			} else if hasApplyEffects {
+				t.Errorf("%s unexpectedly set to %q", extproc.EgressApplyEffectsKey, applyEffectsOf(res))
+			}
+
+			setHeaders := res.Response.GetResponse().GetHeaderMutation().GetSetHeaders()
+			if tc.wantInjected {
+				if len(setHeaders) != 1 {
+					t.Fatalf("got %d injected headers, want 1", len(setHeaders))
+				}
+				if provider.got == nil {
+					t.Error("provider was not called when deferEffects is false")
+				}
+			} else {
+				if len(setHeaders) != 0 {
+					t.Errorf("got %d injected headers, want 0", len(setHeaders))
+				}
+				if provider.got != nil {
+					t.Errorf("provider was called when effects were not applied: %v", provider.got)
+				}
+			}
+			if got := clientCertOf(res); got != "" {
+				t.Errorf("client_cert = %q, want empty", got)
+			}
+			if calls := client.certCalls.Load(); calls != 0 {
+				t.Errorf("MintActorCertificate calls = %d, want 0", calls)
+			}
+
+			_, hasPolicyMD := res.DynamicMetadata.GetFields()[extproc.EgressPolicyMetadataNamespace]
+			if tc.leg == extproc.EgressTLSMITMFilterChainName {
+				if !hasPolicyMD {
+					t.Errorf("MITM phase 1 response missing %q metadata", extproc.EgressPolicyMetadataNamespace)
+				}
+				policyRulesOf(t, res)
+			} else if hasPolicyMD {
+				t.Errorf("cleartext phase 1 response unexpectedly included %q metadata", extproc.EgressPolicyMetadataNamespace)
+			}
+		})
+	}
+}
+
+func TestDeferEffectsPhase2(t *testing.T) {
+	phase2Attr := map[string]string{extproc.EgressApplyEffectsFilterStateAttribute: "true"}
+
+	t.Run("MITM injects header and client cert", func(t *testing.T) {
+		policy := clientCertPolicy(actorCertSource(), &ateapi.CredentialHeader{
+			Header: "authorization", Prefix: "Bearer ", CredentialUri: "ate-secret://k8s/default/token",
+		})
+		client := newCertMockClient(t, policy)
+		provider := &fakeProvider{resp: bearerTokenResponse("s3cr3t")}
+		providers := map[string]credprovider.CredentialProviderClient{injectionProviderName: provider}
+		certs := NewClientCertificates(client)
+		h := New(client, nil, 0, providers, nil, nil, certs, WithDeferEffects(true))
+
+		md := withAuthorization(innerMetadata(extproc.EgressTLSMITMFilterChainName, "GET", "api.example.com", phase2Attr))
+		res, err := h.HandleRequestHeaders(context.Background(), md)
+		wantAllowed(t, res, err)
+
+		if res.Response.GetResponse().GetClearRouteCache() {
+			t.Error("phase 2 ClearRouteCache = true, want false")
+		}
+		setHeaders := res.Response.GetResponse().GetHeaderMutation().GetSetHeaders()
+		if len(setHeaders) != 1 {
+			t.Fatalf("got %d injected headers, want 1", len(setHeaders))
+		}
+		if got := setHeaders[0].GetHeader().GetKey(); got != "authorization" {
+			t.Errorf("header key = %q, want authorization", got)
+		}
+		if got := string(setHeaders[0].GetHeader().GetRawValue()); got != "Bearer s3cr3t" {
+			t.Errorf("header value = %q, want %q", got, "Bearer s3cr3t")
+		}
+		if got := dialOf(res); got != extproc.EgressDialName {
+			t.Errorf("dial = %q, want %q", got, extproc.EgressDialName)
+		}
+		if got := hostOf(res); got != "api.example.com" {
+			t.Errorf("host = %q, want %q", got, "api.example.com")
+		}
+		if got := clientCertOf(res); !strings.HasPrefix(got, extproc.ClientCertNamePrefix) {
+			t.Errorf("client_cert = %q, want prefix %q", got, extproc.ClientCertNamePrefix)
+		}
+		answerFields := res.DynamicMetadata.GetFields()[extproc.EgressMetadataNamespace].GetStructValue().GetFields()
+		if _, set := answerFields[extproc.EgressApplyEffectsKey]; set {
+			t.Errorf("phase 2 unexpectedly set %s", extproc.EgressApplyEffectsKey)
+		}
+		if _, hasPolicyMD := res.DynamicMetadata.GetFields()[extproc.EgressPolicyMetadataNamespace]; hasPolicyMD {
+			t.Errorf("phase 2 unexpectedly included %q metadata", extproc.EgressPolicyMetadataNamespace)
+		}
+		if calls := client.certCalls.Load(); calls != 1 {
+			t.Errorf("MintActorCertificate calls = %d, want 1", calls)
+		}
+	})
+
+	t.Run("cleartext injects header without client cert", func(t *testing.T) {
+		client := newCertMockClient(t, cleartextInjectionPolicy("api.example.com"))
+		provider := &fakeProvider{resp: bearerTokenResponse("s3cr3t")}
+		providers := map[string]credprovider.CredentialProviderClient{injectionProviderName: provider}
+		h := New(client, nil, 0, providers, nil, nil, nil, WithDeferEffects(true))
+
+		md := withAuthorization(innerMetadata(extproc.EgressCleartextFilterChainName, "GET", "api.example.com", phase2Attr))
+		res, err := h.HandleRequestHeaders(context.Background(), md)
+		wantAllowed(t, res, err)
+
+		if res.Response.GetResponse().GetClearRouteCache() {
+			t.Error("phase 2 ClearRouteCache = true, want false")
+		}
+		setHeaders := res.Response.GetResponse().GetHeaderMutation().GetSetHeaders()
+		if len(setHeaders) != 1 || string(setHeaders[0].GetHeader().GetRawValue()) != "Bearer s3cr3t" {
+			t.Fatalf("injected headers = %v, want single Bearer s3cr3t", setHeaders)
+		}
+		if got := dialOf(res); got != extproc.EgressDialName {
+			t.Errorf("dial = %q, want %q", got, extproc.EgressDialName)
+		}
+		if got := hostOf(res); got != "api.example.com" {
+			t.Errorf("host = %q, want %q", got, "api.example.com")
+		}
+		answerFields := res.DynamicMetadata.GetFields()[extproc.EgressMetadataNamespace].GetStructValue().GetFields()
+		if _, set := answerFields[extproc.EgressClientCertKey]; set {
+			t.Errorf("cleartext phase 2 unexpectedly set %s", extproc.EgressClientCertKey)
+		}
+		if _, set := answerFields[extproc.EgressApplyEffectsKey]; set {
+			t.Errorf("phase 2 unexpectedly set %s", extproc.EgressApplyEffectsKey)
+		}
+	})
+
+	t.Run("phase 2 attribute ignored when deferEffects is false", func(t *testing.T) {
+		client := newCertMockClient(t, credentialInjectionPolicySample("api.example.com"))
+		provider := &fakeProvider{resp: bearerTokenResponse("s3cr3t")}
+		providers := map[string]credprovider.CredentialProviderClient{injectionProviderName: provider}
+		h := New(client, nil, 0, providers, nil, nil, nil)
+
+		md := withAuthorization(innerMetadata(extproc.EgressTLSMITMFilterChainName, "GET", "api.example.com", phase2Attr))
+		res, err := h.HandleRequestHeaders(context.Background(), md)
+		wantDial(t, res, err, extproc.EgressDialName)
+		policyRulesOf(t, res)
+		setHeaders := res.Response.GetResponse().GetHeaderMutation().GetSetHeaders()
+		if len(setHeaders) != 1 || string(setHeaders[0].GetHeader().GetRawValue()) != "Bearer s3cr3t" {
+			t.Fatalf("injected headers = %v, want single Bearer s3cr3t", setHeaders)
+		}
+	})
+
+	t.Run("fails closed when policy denies between phase 1 and phase 2", func(t *testing.T) {
+		for _, tc := range []struct {
+			name        string
+			leg         string
+			initial     *ateapi.EgressPolicy
+			afterChange *ateapi.EgressPolicy
+		}{
+			{
+				name:        "MITM policy revoked",
+				leg:         extproc.EgressTLSMITMFilterChainName,
+				initial:     credentialInjectionPolicySample("api.example.com"),
+				afterChange: httpsPolicy("other.example.com"),
+			},
+			{
+				name:        "cleartext policy revoked",
+				leg:         extproc.EgressCleartextFilterChainName,
+				initial:     cleartextInjectionPolicy("api.example.com"),
+				afterChange: httpPolicy("other.example.com"),
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				client := newCertMockClient(t, tc.initial)
+				provider := &fakeProvider{resp: bearerTokenResponse("s3cr3t")}
+				providers := map[string]credprovider.CredentialProviderClient{injectionProviderName: provider}
+				h := New(client, nil, 0, providers, nil, nil, NewClientCertificates(client), WithDeferEffects(true))
+
+				phase1MD := withAuthorization(innerMetadata(tc.leg, "GET", "api.example.com", nil))
+				res, err := h.HandleRequestHeaders(context.Background(), phase1MD)
+				wantDial(t, res, err, extproc.EgressDialName)
+				if got := applyEffectsOf(res); got != "true" {
+					t.Fatalf("phase 1 %s = %q, want %q", extproc.EgressApplyEffectsKey, got, "true")
+				}
+
+				client.policy = tc.afterChange
+				phase2MD := withAuthorization(innerMetadata(tc.leg, "GET", "api.example.com", phase2Attr))
+				_, err = h.HandleRequestHeaders(context.Background(), phase2MD)
+				wantStatus(t, err, envoy_type.StatusCode_Forbidden)
+				if provider.got != nil {
+					t.Errorf("provider was called after policy denial: %v", provider.got)
+				}
+				if calls := client.certCalls.Load(); calls != 0 {
+					t.Errorf("MintActorCertificate calls = %d, want 0", calls)
+				}
+			})
+		}
+	})
 }

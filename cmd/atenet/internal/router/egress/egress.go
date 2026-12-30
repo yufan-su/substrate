@@ -100,6 +100,22 @@ type Handler struct {
 	// over SDS. Nil when nothing serves them, and a request whose rule selects
 	// one is denied.
 	clientCerts *ClientCertificates
+	// deferEffects splits policy evaluation from credential injection and
+	// client certificate selection so egress extensions inspect requests
+	// before credentials are injected.
+	deferEffects bool
+}
+
+// Option configures a Handler.
+type Option func(*Handler)
+
+// WithDeferEffects defers credential injection and client certificate selection
+// on phase 1 of a request so egress extensions run before credentials are
+// injected.
+func WithDeferEffects(deferEffects bool) Option {
+	return func(h *Handler) {
+		h.deferEffects = deferEffects
+	}
 }
 
 // New builds the egress handler. loadActorIdentityRoots yields the egress
@@ -124,13 +140,14 @@ func New(
 	actorJWTs *actorjwt.Minter,
 	tokens *tokenexchange.Broker,
 	clientCerts *ClientCertificates,
+	opts ...Option,
 ) *Handler {
 	if loadActorIdentityRoots == nil {
 		loadActorIdentityRoots = func() (*x509.CertPool, error) {
 			return nil, errors.New("no actor-identity CA configured")
 		}
 	}
-	return &Handler{
+	h := &Handler{
 		apiClient:              apiClient,
 		loadActorIdentityRoots: loadActorIdentityRoots,
 		policies:               newPolicyCache(apiClient, policyCacheTTL),
@@ -139,6 +156,12 @@ func New(
 		providers:              providers,
 		clientCerts:            clientCerts,
 	}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(h)
+		}
+	}
+	return h
 }
 
 func (h *Handler) Direction() extproc.Direction { return extproc.DirectionEgress }

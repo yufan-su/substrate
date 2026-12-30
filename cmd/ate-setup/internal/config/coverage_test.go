@@ -18,6 +18,8 @@ import (
 	"reflect"
 	"strconv"
 	"testing"
+
+	"go.ate.dev/substrate/internal/preview"
 )
 
 // notFromASetting are Config fields no setting feeds: derived values, the
@@ -121,7 +123,9 @@ func valueFor(key string) string {
 	case "csi.setup":
 		return "none"
 	case "preview":
-		return "ALL"
+		// Avoid ALL: it enables EgressExtensions, which conflicts with
+		// atenet.egress.additionalExtprocService above.
+		return string(preview.GateIngressCache)
 	}
 	return "set"
 }

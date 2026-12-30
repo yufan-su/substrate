@@ -25,6 +25,7 @@ import (
 
 	"go.ate.dev/substrate/api/ateapi/v1"
 	"go.ate.dev/substrate/api/credprovider/v1"
+	"go.ate.dev/substrate/api/networkextension/v1"
 	"go.ate.dev/substrate/api/objectstore/v1"
 	ateenvv1alpha "go.ate.dev/substrate/internal/proto/ateenv/v1alpha"
 	"go.ate.dev/substrate/internal/proto/ateletpb"
@@ -370,6 +371,7 @@ var ourProtoFiles = []protoreflect.FileDescriptor{
 	credprovider.File_api_credprovider_v1_credprovider_proto,
 	glutton.File_internal_proto_glutton_glutton_proto,
 	grpcechopb.File_internal_proto_grpcechopb_grpcecho_proto,
+	networkextension.File_api_networkextension_v1_network_extension_proto,
 	objectstoreexchangepb.File_internal_proto_objectstoreexchangepb_exchange_proto,
 	objectstore.File_api_objectstore_v1_objectstore_proto,
 	tokenexchangepb.File_internal_proto_tokenexchangepb_cachekey_proto,
@@ -410,6 +412,8 @@ func TestDebugRedactFieldsArePinned(t *testing.T) {
 		"atelet.EnvVar.value":                                        true,
 		"ateworker.ContainerSpec.env":                                true,
 		"substrate.credprovider.v1.FetchSecretResponse.opaque_bytes": true,
+		"substrate.networkextension.v1.HeaderValue.raw_value":        true,
+		"substrate.networkextension.v1.HttpBody.body":                true,
 		"substrate.objectstore.v1.FetchAssetRequest.asset_uri":       true,
 		"substrate.objectstore.v1.FetchSnapshotRequest.actor_jwt":    true,
 		"substrate.objectstore.v1.UploadSnapshotRequest.actor_jwt":   true,

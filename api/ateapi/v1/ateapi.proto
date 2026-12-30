@@ -383,6 +383,69 @@ service Control {
   rpc DeleteAtespaceAccessPolicy(DeleteAtespaceAccessPolicyRequest) returns (AccessPolicy) {
     option (method).resource = "AccessPolicy";
   }
+
+  // Register an egress extension without installing it in a gateway.
+  rpc CreateEgressExtension(CreateEgressExtensionRequest) returns (EgressExtension) {
+    option (method) = {
+      resource : "EgressExtension"
+      preview_gate : {name : "EgressExtensions"}
+    };
+  }
+
+  // Get a global egress extension registration.
+  rpc GetEgressExtension(GetEgressExtensionRequest) returns (EgressExtension) {
+    option (method).resource = "EgressExtension";
+  }
+
+  // List global egress extension registrations.
+  rpc ListEgressExtensions(ListEgressExtensionsRequest) returns (ListEgressExtensionsResponse) {
+    option (method).resource = "EgressExtension";
+  }
+
+  // Replace a registration. Only the enforcement timeout may change.
+  rpc UpdateEgressExtension(UpdateEgressExtensionRequest) returns (EgressExtension) {
+    option (method) = {
+      resource : "EgressExtension"
+      preview_gate : {name : "EgressExtensions"}
+    };
+  }
+
+  // Delete a registration. Returns `FAILED_PRECONDITION` while a policy
+  // references it.
+  rpc DeleteEgressExtension(DeleteEgressExtensionRequest) returns (EgressExtension) {
+    option (method).resource = "EgressExtension";
+  }
+
+  // Create an Atespace's egress extension policy.
+  rpc CreateAtespaceEgressExtensionPolicy(CreateAtespaceEgressExtensionPolicyRequest)
+      returns (EgressExtensionPolicy) {
+    option (method) = {
+      resource : "EgressExtensionPolicy"
+      preview_gate : {name : "EgressExtensions"}
+    };
+  }
+
+  // Get an Atespace's egress extension policy.
+  rpc GetAtespaceEgressExtensionPolicy(GetAtespaceEgressExtensionPolicyRequest)
+      returns (EgressExtensionPolicy) {
+    option (method).resource = "EgressExtensionPolicy";
+  }
+
+  // Replace all bindings in an Atespace's egress extension policy.
+  rpc UpdateAtespaceEgressExtensionPolicy(UpdateAtespaceEgressExtensionPolicyRequest)
+      returns (EgressExtensionPolicy) {
+    option (method) = {
+      resource : "EgressExtensionPolicy"
+      preview_gate : {name : "EgressExtensions"}
+    };
+  }
+
+  // Remove all bindings by deleting the policy. This remains available
+  // when the preview gate is disabled.
+  rpc DeleteAtespaceEgressExtensionPolicy(DeleteAtespaceEgressExtensionPolicyRequest)
+      returns (EgressExtensionPolicy) {
+    option (method).resource = "EgressExtensionPolicy";
+  }
 }
 
 // ObjectSnapshot addresses a snapshot held in object storage.
@@ -4313,6 +4376,307 @@ message DeleteAtespaceAccessPolicyRequest {
   string name = 2;
 
   // Optional per-delete preconditions.
+  //
+  // +k8s:optional
+  DeleteOptions options = 3;
+}
+
+// EgressExtension registers a service for HTTP egress. Choose exactly one
+// profile: `enforce` or `observe`. The service, profile and body access are
+// immutable. This preview stores the registration without changing traffic.
+message EgressExtension {
+  option (resource) = {
+    scope : SCOPE_GLOBAL
+    plural : "EgressExtensions"
+  };
+
+  // Global resource metadata. Leave `metadata.atespace` empty.
+  //
+  // +k8s:required
+  // +k8s:subfield(atespace)=+k8s:forbidden
+  ResourceMetadata metadata = 1;
+
+  // The in-cluster Service that implements the extension.
+  //
+  // +k8s:required
+  // +k8s:immutable
+  EgressExtensionService service = 2;
+
+  // Request a decision from the extension for each selected phase.
+  //
+  // +k8s:optional
+  // +k8s:unionMember
+  EgressExtensionEnforce enforce = 3;
+
+  // Send the extension a read-only copy without waiting for a decision.
+  //
+  // +k8s:optional
+  // +k8s:unionMember
+  // +k8s:immutable
+  EgressExtensionObserve observe = 4;
+}
+
+// EgressExtensionService identifies a Kubernetes Service by namespace, name
+// and port. Registration does not check connectivity.
+message EgressExtensionService {
+  // The Kubernetes namespace of the Service.
+  //
+  // +k8s:required
+  // +k8s:format=k8s-short-name
+  string namespace = 1;
+
+  // The Service name, a DNS label starting with a lowercase letter.
+  //
+  // +k8s:required
+  // +k8s:maxLength=63
+  // +k8s:customValidation # DNS-1035 Service name
+  string name = 2;
+
+  // The Service port for gRPC.
+  //
+  // +k8s:required
+  // +k8s:minimum=1
+  // +k8s:maximum=65535
+  int32 port = 3;
+}
+
+// EgressExtensionEnforce limits the data an extension can request when
+// deciding whether to allow an HTTP exchange.
+message EgressExtensionEnforce {
+  // Maximum wait for each required reply, in milliseconds. This timeout
+  // applies separately to each message, not to the entire stream.
+  //
+  // +k8s:required
+  // +k8s:minimum=1
+  // +k8s:maximum=30000
+  int32 message_timeout_millis = 1;
+
+  // Request body access. Omit to deny access.
+  //
+  // +k8s:optional
+  // +k8s:minimum=0
+  // +k8s:maximum=1
+  // +k8s:immutable
+  RequestBodyMode request_body = 2;
+
+  // Response body access. Omit to deny access.
+  //
+  // +k8s:optional
+  // +k8s:minimum=0
+  // +k8s:maximum=1
+  // +k8s:immutable
+  ResponseBodyMode response_body = 3;
+}
+
+// EgressExtensionObserve describes read-only delivery. Observers never
+// receive request bodies.
+message EgressExtensionObserve {
+  // Response body delivery. Omit to observe headers only.
+  //
+  // +k8s:optional
+  // +k8s:minimum=0
+  // +k8s:maximum=1
+  ResponseBodyMode response_body = 1;
+}
+
+// RequestBodyMode specifies how an extension may inspect a request body.
+enum RequestBodyMode {
+  // No request body access.
+  REQUEST_BODY_MODE_UNSPECIFIED = 0;
+  // Inspect a complete, bounded request before forwarding.
+  REQUEST_BODY_MODE_BUFFERED = 1;
+}
+
+// ResponseBodyMode specifies how an extension may read a response body.
+enum ResponseBodyMode {
+  // No response body access.
+  RESPONSE_BODY_MODE_UNSPECIFIED = 0;
+  // Receive ordered chunks as the response arrives.
+  RESPONSE_BODY_MODE_STREAMED = 1;
+}
+
+// EgressExtensionPolicy records the desired extension bindings for one
+// Atespace. It grants no network access. Gateways do not apply these
+// bindings in this preview.
+message EgressExtensionPolicy {
+  option (resource) = {
+    parents : [ "Atespace" ]
+    singleton : true
+    plural : "EgressExtensionPolicies"
+  };
+
+  // Set `metadata.name` to `default`. Leave `metadata.atespace` empty
+  // because the parent Atespace is global.
+  //
+  // +k8s:required
+  // +k8s:subfield(atespace)=+k8s:forbidden
+  // +k8s:subfield(name)=+k8s:format=ate-singleton-name
+  ResourceMetadata metadata = 1;
+
+  // Bind each extension at most once. Each destination can have at most
+  // one enforcing extension and one observer. Delete the policy to remove
+  // the last binding.
+  //
+  // +k8s:required
+  // +k8s:maxItems=16
+  // +k8s:listType=atomic
+  // +k8s:customValidation # extension names must be unique
+  repeated EgressExtensionBinding bindings = 2;
+}
+
+// EgressExtensionBinding selects one extension for a set of destinations.
+message EgressExtensionBinding {
+  // Reference to an existing global registration. Leave `extension.atespace`
+  // empty.
+  //
+  // +k8s:required
+  // +k8s:subfield(atespace)=+k8s:forbidden
+  ObjectRef extension = 1;
+
+  // Exact host and port pairs for this extension.
+  //
+  // +k8s:required
+  // +k8s:maxItems=64
+  // +k8s:listType=map
+  // +k8s:listMapKey=hostname
+  // +k8s:listMapKey=port
+  repeated EgressExtensionDestination destinations = 2;
+}
+
+// EgressExtensionDestination identifies an HTTP destination.
+message EgressExtensionDestination {
+  // Exact lowercase DNS hostname without a trailing dot. Wildcards and IP
+  // addresses are not allowed.
+  //
+  // +k8s:required
+  // +k8s:maxLength=253
+  // +k8s:customValidation # canonical DNS labels, excluding IP addresses
+  string hostname = 1;
+
+  // The destination TCP port.
+  //
+  // +k8s:required
+  // +k8s:minimum=1
+  // +k8s:maximum=65535
+  int32 port = 2;
+}
+
+// CreateEgressExtensionRequest registers an extension.
+message CreateEgressExtensionRequest {
+  // The registration to create.
+  //
+  // +k8s:required
+  EgressExtension egress_extension = 1;
+}
+
+// GetEgressExtensionRequest identifies a registration.
+message GetEgressExtensionRequest {
+  // The global extension to retrieve.
+  //
+  // +k8s:required
+  // +k8s:subfield(atespace)=+k8s:forbidden
+  ObjectRef egress_extension = 1;
+}
+
+// ListEgressExtensionsRequest asks for a page of registrations.
+message ListEgressExtensionsRequest {
+  // Pagination controls.
+  //
+  // +k8s:optional
+  ListOptions options = 1;
+}
+
+// ListEgressExtensionsResponse contains a page of registrations.
+message ListEgressExtensionsResponse {
+  // The registrations in this page.
+  repeated EgressExtension egress_extensions = 1;
+
+  // Token for the next page. Empty on the last page.
+  string next_page_token = 2;
+}
+
+// UpdateEgressExtensionRequest replaces an extension registration.
+message UpdateEgressExtensionRequest {
+  // The complete registration. Supply its current `metadata.uid` and
+  // `metadata.version` as preconditions.
+  //
+  // +k8s:required
+  EgressExtension egress_extension = 1;
+}
+
+// DeleteEgressExtensionRequest identifies a registration to remove.
+message DeleteEgressExtensionRequest {
+  // The global registration to delete.
+  //
+  // +k8s:required
+  // +k8s:subfield(atespace)=+k8s:forbidden
+  ObjectRef egress_extension = 1;
+
+  // Optional deletion preconditions.
+  //
+  // +k8s:optional
+  DeleteOptions options = 2;
+}
+
+// CreateAtespaceEgressExtensionPolicyRequest creates the singleton policy.
+message CreateAtespaceEgressExtensionPolicyRequest {
+  // The parent Atespace.
+  //
+  // +k8s:required
+  // +k8s:subfield(atespace)=+k8s:forbidden
+  ObjectRef atespace = 1;
+
+  // The policy to create, named `default`.
+  //
+  // +k8s:required
+  EgressExtensionPolicy egress_extension_policy = 2;
+}
+
+// GetAtespaceEgressExtensionPolicyRequest identifies the singleton policy.
+message GetAtespaceEgressExtensionPolicyRequest {
+  // The parent Atespace.
+  //
+  // +k8s:required
+  // +k8s:subfield(atespace)=+k8s:forbidden
+  ObjectRef atespace = 1;
+
+  // The policy name, always `default`.
+  //
+  // +k8s:required
+  // +k8s:format=ate-singleton-name
+  string name = 2;
+}
+
+// UpdateAtespaceEgressExtensionPolicyRequest replaces the singleton policy.
+message UpdateAtespaceEgressExtensionPolicyRequest {
+  // The parent Atespace.
+  //
+  // +k8s:required
+  // +k8s:subfield(atespace)=+k8s:forbidden
+  ObjectRef atespace = 1;
+
+  // The complete policy. Supply its current `metadata.uid` and
+  // `metadata.version` as preconditions.
+  //
+  // +k8s:required
+  EgressExtensionPolicy egress_extension_policy = 2;
+}
+
+// DeleteAtespaceEgressExtensionPolicyRequest removes the singleton policy.
+message DeleteAtespaceEgressExtensionPolicyRequest {
+  // The parent Atespace.
+  //
+  // +k8s:required
+  // +k8s:subfield(atespace)=+k8s:forbidden
+  ObjectRef atespace = 1;
+
+  // The policy name, always `default`.
+  //
+  // +k8s:required
+  // +k8s:format=ate-singleton-name
+  string name = 2;
+
+  // Optional deletion preconditions.
   //
   // +k8s:optional
   DeleteOptions options = 3;

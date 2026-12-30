@@ -15,11 +15,14 @@
 package config
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
+
+	"go.ate.dev/substrate/internal/preview"
 )
 
 // Under --kind the ambient environment is ignored, but a value the caller named
@@ -258,4 +261,86 @@ func errPath(err error) string {
 		return rest[:j]
 	}
 	return rest
+}
+
+func TestLoadFlagsEgressExtensionsConflicts(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		router       string
+		extprocFlag  string
+		extprocEnv   string
+		previewFlag  string
+		previewEnv   string
+		wantConflict []string
+	}{
+		{
+			name:         "extproc flag conflicts with EgressExtensions env",
+			extprocFlag:  "ate-system/extproc:50051",
+			previewEnv:   string(preview.GateEgressExtensions),
+			wantConflict: []string{"--experimental-additional-egress-extproc-service", "ATE_PREVIEW"},
+		},
+		{
+			name:         "extproc env conflicts with ALL flag",
+			extprocEnv:   "ate-system/extproc:50051",
+			previewFlag:  preview.All,
+			wantConflict: []string{"ATE_ADDITIONAL_EGRESS_EXTPROC_SERVICE", "--preview"},
+		},
+		{
+			name:        "extproc allowed with other preview gates",
+			extprocFlag: "ate-system/extproc:50051",
+			previewFlag: string(preview.GateIngressCache),
+		},
+		{
+			name:        "extproc allowed with no preview gates",
+			extprocFlag: "ate-system/extproc:50051",
+		},
+		{
+			name:        "agentgateway allowed with EgressExtensions",
+			router:      RouterAgentgateway,
+			previewFlag: string(preview.GateEgressExtensions),
+		},
+		{
+			name:        "agentgateway allowed with ALL",
+			router:      RouterAgentgateway,
+			previewFlag: preview.All,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			loadEnv(t)
+			if tc.extprocEnv != "" {
+				t.Setenv("ATE_ADDITIONAL_EGRESS_EXTPROC_SERVICE", tc.extprocEnv)
+			}
+			if tc.previewEnv != "" {
+				t.Setenv("ATE_PREVIEW", tc.previewEnv)
+			}
+			fs, err := optionsFlagSet(Options{
+				Router:                         tc.router,
+				AdditionalEgressExtprocService: tc.extprocFlag,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.previewFlag != "" {
+				if err := fs.Set("preview", tc.previewFlag); err != nil {
+					t.Fatal(err)
+				}
+			}
+			_, err = LoadFlags(fs, LoadOptions{})
+			if len(tc.wantConflict) == 0 {
+				if err != nil {
+					t.Fatalf("LoadFlags() error = %v, want nil", err)
+				}
+				return
+			}
+			var conflict *ConflictError
+			if !errors.As(err, &conflict) {
+				t.Fatalf("LoadFlags() error = %v, want *ConflictError", err)
+			}
+			for _, want := range tc.wantConflict {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("error %q does not name channel %q", err, want)
+				}
+			}
+		})
+	}
 }

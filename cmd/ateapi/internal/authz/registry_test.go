@@ -308,6 +308,64 @@ func TestDefaultRPCPermissions(t *testing.T) {
 			want:       []check{{relation: RelationCanDelete, object: "csi_driver:csi-nfs"}},
 		},
 
+		// Egress extensions and their policies.
+		{
+			name:       "CreateEgressExtension",
+			fullMethod: ateapi.Control_CreateEgressExtension_FullMethodName,
+			req:        &ateapi.CreateEgressExtensionRequest{},
+			want:       []check{{RelationCanCreateEgressExtension, GlobalRootObject}},
+		},
+		{
+			name:       "ListEgressExtensions",
+			fullMethod: ateapi.Control_ListEgressExtensions_FullMethodName,
+			req:        &ateapi.ListEgressExtensionsRequest{},
+			want:       []check{{RelationCanListEgressExtensions, GlobalRootObject}},
+		},
+		{
+			name:       "GetEgressExtension",
+			fullMethod: ateapi.Control_GetEgressExtension_FullMethodName,
+			req:        &ateapi.GetEgressExtensionRequest{EgressExtension: &ateapi.ObjectRef{Name: "guard"}},
+			want:       []check{{RelationCanGet, "egress_extension:guard"}},
+		},
+		{
+			name:       "UpdateEgressExtension",
+			fullMethod: ateapi.Control_UpdateEgressExtension_FullMethodName,
+			req: &ateapi.UpdateEgressExtensionRequest{EgressExtension: &ateapi.EgressExtension{
+				Metadata: &ateapi.ResourceMetadata{Name: "guard"},
+			}},
+			want: []check{{RelationCanUpdate, "egress_extension:guard"}},
+		},
+		{
+			name:       "DeleteEgressExtension",
+			fullMethod: ateapi.Control_DeleteEgressExtension_FullMethodName,
+			req:        &ateapi.DeleteEgressExtensionRequest{EgressExtension: &ateapi.ObjectRef{Name: "guard"}},
+			want:       []check{{RelationCanDelete, "egress_extension:guard"}},
+		},
+		{
+			name:       "CreateAtespaceEgressExtensionPolicy",
+			fullMethod: ateapi.Control_CreateAtespaceEgressExtensionPolicy_FullMethodName,
+			req:        &ateapi.CreateAtespaceEgressExtensionPolicyRequest{Atespace: &ateapi.ObjectRef{Name: "team-a"}},
+			want:       []check{{RelationCanCreateEgressExtensionPolicy, "atespace:team-a"}},
+		},
+		{
+			name:       "GetAtespaceEgressExtensionPolicy",
+			fullMethod: ateapi.Control_GetAtespaceEgressExtensionPolicy_FullMethodName,
+			req:        &ateapi.GetAtespaceEgressExtensionPolicyRequest{Atespace: &ateapi.ObjectRef{Name: "team-a"}, Name: "default"},
+			want:       []check{{RelationCanGetEgressExtensionPolicy, "atespace:team-a"}},
+		},
+		{
+			name:       "UpdateAtespaceEgressExtensionPolicy",
+			fullMethod: ateapi.Control_UpdateAtespaceEgressExtensionPolicy_FullMethodName,
+			req:        &ateapi.UpdateAtespaceEgressExtensionPolicyRequest{Atespace: &ateapi.ObjectRef{Name: "team-a"}},
+			want:       []check{{RelationCanUpdateEgressExtensionPolicy, "atespace:team-a"}},
+		},
+		{
+			name:       "DeleteAtespaceEgressExtensionPolicy",
+			fullMethod: ateapi.Control_DeleteAtespaceEgressExtensionPolicy_FullMethodName,
+			req:        &ateapi.DeleteAtespaceEgressExtensionPolicyRequest{Atespace: &ateapi.ObjectRef{Name: "team-a"}, Name: "default"},
+			want:       []check{{RelationCanDeleteEgressExtensionPolicy, "atespace:team-a"}},
+		},
+
 		// External volume classes.
 		{
 			name:       "CreateExternalVolumeClass",
@@ -726,6 +784,36 @@ func TestDefaultRPCPermissions_MalformedIdentifierFailsClosed(t *testing.T) {
 			fullMethod: ateapi.Control_DeleteCsiDriver_FullMethodName,
 			req:        &ateapi.DeleteCsiDriverRequest{CsiDriver: &ateapi.ObjectRef{Name: "csi/nfs"}},
 			wantField:  "csi_driver.name",
+		},
+		{
+			name:       "GetEgressExtension_missing_ref",
+			fullMethod: ateapi.Control_GetEgressExtension_FullMethodName,
+			req:        &ateapi.GetEgressExtensionRequest{},
+			wantField:  "egress_extension.name",
+		},
+		{
+			name:       "UpdateEgressExtension_missing_metadata",
+			fullMethod: ateapi.Control_UpdateEgressExtension_FullMethodName,
+			req:        &ateapi.UpdateEgressExtensionRequest{EgressExtension: &ateapi.EgressExtension{}},
+			wantField:  "egress_extension.metadata.name",
+		},
+		{
+			name:       "DeleteEgressExtension_invalid_name",
+			fullMethod: ateapi.Control_DeleteEgressExtension_FullMethodName,
+			req:        &ateapi.DeleteEgressExtensionRequest{EgressExtension: &ateapi.ObjectRef{Name: "bad/name"}},
+			wantField:  "egress_extension.name",
+		},
+		{
+			name:       "CreateAtespaceEgressExtensionPolicy_missing_parent",
+			fullMethod: ateapi.Control_CreateAtespaceEgressExtensionPolicy_FullMethodName,
+			req:        &ateapi.CreateAtespaceEgressExtensionPolicyRequest{},
+			wantField:  "atespace.name",
+		},
+		{
+			name:       "UpdateAtespaceEgressExtensionPolicy_invalid_parent",
+			fullMethod: ateapi.Control_UpdateAtespaceEgressExtensionPolicy_FullMethodName,
+			req:        &ateapi.UpdateAtespaceEgressExtensionPolicyRequest{Atespace: &ateapi.ObjectRef{Name: "Team-A"}},
+			wantField:  "atespace.name",
 		},
 		{
 			name:       "GetExternalVolumeClass without a class",

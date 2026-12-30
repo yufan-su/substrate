@@ -41,6 +41,7 @@ Global
 ├── AccessPolicy "default"         subresource (singleton)
 ├── Atespace
 │   ├── AccessPolicy "default"     subresource (singleton)
+│   ├── EgressExtensionPolicy "default" subresource (singleton)
 │   ├── ActorTemplate
 │   ├── Actor
 │   │   └── EgressPolicy "default" subresource (singleton)
@@ -48,6 +49,7 @@ Global
 │   └── ExternalVolume
 │       └── ReferencePolicy "default" subresource (singleton)
 ├── CsiDriver
+├── EgressExtension
 ├── ExternalVolumeClass
 └── Worker
     └── ActorAssignment            subresource (one per hosted Actor, managed by Substrate)
@@ -63,6 +65,7 @@ Global
 | `Tag` | Atespace | 0..N | Clients |
 | `ExternalVolume` | Atespace | 0..N | Substrate |
 | `CsiDriver` | Global | 0..N | Clients |
+| `EgressExtension` | Global | 0..N | Clients |
 | `ExternalVolumeClass` | Global | 0..N | Clients |
 | `Worker` | Global | 0..N | Substrate |
 
@@ -71,10 +74,26 @@ Global
 | Subresource | Parent | Cardinality | Written by |
 | :--- | :--- | :--- | :--- |
 | `EgressPolicy` | `Actor` | 0..1, named `default` | Clients |
+| `EgressExtensionPolicy` | `Atespace` | 0..1, named `default` | Clients |
 | `ReferencePolicy` | `ExternalVolume` | 0..1, named `default` | Clients |
 | `AccessPolicy` | Global | 0..1, named `default` | Clients |
 | `AccessPolicy` | `Atespace` | 0..1, named `default` | Clients |
 | `ActorAssignment` | `Worker` | 0..N | Substrate |
+
+## Egress extensions
+
+An `EgressExtension` registers an in-cluster Service and an `enforce` or
+`observe` profile. An Atespace's `EgressExtensionPolicy` binds registrations
+to exact hostname and port pairs. Each destination permits at most one
+binding per profile. Deleting an Atespace removes its policy. Remove all
+references to a registration before deleting it.
+
+Under the [EgressExtensions preview](preview-gates.md#egressextensions), the
+Envoy `atenet-egress` gateway applies the first registered `enforce` and
+`observe` `EgressExtension` globally on allowed HTTP egress traffic, after
+`EgressPolicy` checks and before credential injection. `EgressExtensionPolicy`
+resources remain stored only because per-atespace routing is not wired yet.
+Neither resource grants network access.
 
 ## Kubernetes resources
 
@@ -103,6 +122,8 @@ classDiagram
         class ActorTemplate
         class Actor
         class EgressPolicy
+        class EgressExtension
+        class EgressExtensionPolicy
         class Tag
         class ExternalVolume
         class ReferencePolicy
@@ -113,6 +134,8 @@ classDiagram
     }
 
     Atespace "1" *-- "0..1" AtespaceAccessPolicy
+    Atespace "1" *-- "0..1" EgressExtensionPolicy
+    EgressExtensionPolicy "*" --> "1..*" EgressExtension : bindings
     Atespace "1" o-- "*" ActorTemplate
     Atespace "1" o-- "*" Actor
     Atespace "1" o-- "*" Tag

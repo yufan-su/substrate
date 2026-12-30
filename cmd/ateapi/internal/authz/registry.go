@@ -88,6 +88,13 @@ func onWorker(relation, name string, fldPath *field.Path) ([]check, field.ErrorL
 	return []check{{relation: relation, object: WorkerObject(name)}}, nil
 }
 
+func onEgressExtension(relation, name string, fldPath *field.Path) ([]check, field.ErrorList) {
+	if errs := validateName(name, fldPath); len(errs) > 0 {
+		return nil, errs
+	}
+	return []check{{relation: relation, object: EgressExtensionObject(name)}}, nil
+}
+
 func onCSIDriver(relation, name string, fldPath *field.Path) ([]check, field.ErrorList) {
 	if errs := validateName(name, fldPath); len(errs) > 0 {
 		return nil, errs
@@ -305,6 +312,37 @@ var defaultRPCPermissions = map[string]rpcRule{
 	})),
 	ateapi.Control_DeleteActorEgressPolicy_FullMethodName: rule(checksOf(func(r *ateapi.DeleteActorEgressPolicyRequest) ([]check, field.ErrorList) {
 		return onActor(RelationCanDeleteEgressPolicy, r.GetActor(), field.NewPath("actor"))
+	})),
+
+	// Egress extensions.
+	ateapi.Control_CreateEgressExtension_FullMethodName: rule(checksOf(func(*ateapi.CreateEgressExtensionRequest) ([]check, field.ErrorList) {
+		return onGlobal(RelationCanCreateEgressExtension)
+	})),
+	ateapi.Control_ListEgressExtensions_FullMethodName: rule(checksOf(func(*ateapi.ListEgressExtensionsRequest) ([]check, field.ErrorList) {
+		return onGlobal(RelationCanListEgressExtensions)
+	})),
+	ateapi.Control_GetEgressExtension_FullMethodName: rule(checksOf(func(r *ateapi.GetEgressExtensionRequest) ([]check, field.ErrorList) {
+		return onEgressExtension(RelationCanGet, r.GetEgressExtension().GetName(), field.NewPath("egress_extension", "name"))
+	})),
+	ateapi.Control_UpdateEgressExtension_FullMethodName: rule(checksOf(func(r *ateapi.UpdateEgressExtensionRequest) ([]check, field.ErrorList) {
+		return onEgressExtension(RelationCanUpdate, r.GetEgressExtension().GetMetadata().GetName(), field.NewPath("egress_extension", "metadata", "name"))
+	})),
+	ateapi.Control_DeleteEgressExtension_FullMethodName: rule(checksOf(func(r *ateapi.DeleteEgressExtensionRequest) ([]check, field.ErrorList) {
+		return onEgressExtension(RelationCanDelete, r.GetEgressExtension().GetName(), field.NewPath("egress_extension", "name"))
+	})),
+
+	// Egress extension policies.
+	ateapi.Control_CreateAtespaceEgressExtensionPolicy_FullMethodName: rule(checksOf(func(r *ateapi.CreateAtespaceEgressExtensionPolicyRequest) ([]check, field.ErrorList) {
+		return onAtespace(RelationCanCreateEgressExtensionPolicy, r.GetAtespace().GetName(), field.NewPath("atespace", "name"))
+	})),
+	ateapi.Control_GetAtespaceEgressExtensionPolicy_FullMethodName: rule(checksOf(func(r *ateapi.GetAtespaceEgressExtensionPolicyRequest) ([]check, field.ErrorList) {
+		return onAtespace(RelationCanGetEgressExtensionPolicy, r.GetAtespace().GetName(), field.NewPath("atespace", "name"))
+	})),
+	ateapi.Control_UpdateAtespaceEgressExtensionPolicy_FullMethodName: rule(checksOf(func(r *ateapi.UpdateAtespaceEgressExtensionPolicyRequest) ([]check, field.ErrorList) {
+		return onAtespace(RelationCanUpdateEgressExtensionPolicy, r.GetAtespace().GetName(), field.NewPath("atespace", "name"))
+	})),
+	ateapi.Control_DeleteAtespaceEgressExtensionPolicy_FullMethodName: rule(checksOf(func(r *ateapi.DeleteAtespaceEgressExtensionPolicyRequest) ([]check, field.ErrorList) {
+		return onAtespace(RelationCanDeleteEgressExtensionPolicy, r.GetAtespace().GetName(), field.NewPath("atespace", "name"))
 	})),
 
 	// Workers.

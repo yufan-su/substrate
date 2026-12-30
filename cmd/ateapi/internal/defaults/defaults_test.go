@@ -122,6 +122,14 @@ func TestApply(t *testing.T) {
 		in:   &ateapi.Atespace{Metadata: &ateapi.ResourceMetadata{Name: "team-a"}},
 		want: &ateapi.Atespace{Metadata: &ateapi.ResourceMetadata{Name: "team-a"}},
 	}, {
+		name: "no_implicit_body_access",
+		in:   &ateapi.EgressExtension{Enforce: &ateapi.EgressExtensionEnforce{MessageTimeoutMillis: 100}},
+		want: &ateapi.EgressExtension{Enforce: &ateapi.EgressExtensionEnforce{MessageTimeoutMillis: 100}},
+	}, {
+		name: "no_implicit_bindings",
+		in:   &ateapi.EgressExtensionPolicy{},
+		want: &ateapi.EgressExtensionPolicy{},
+	}, {
 		name: "egress policy defaults http and https ports only",
 		in: &ateapi.EgressPolicy{Rules: []*ateapi.EgressRule{
 			{Http: &ateapi.HttpRule{Hostnames: []string{"a.example.com"}}},

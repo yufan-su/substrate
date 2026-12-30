@@ -40,6 +40,8 @@ func Apply(m proto.Message) {
 		applyAtespaceDefaults(v)
 	case *ateapi.CsiDriver:
 		applyCSIDriverDefaults(v)
+	case *ateapi.EgressExtension, *ateapi.EgressExtensionPolicy:
+		// Extensions and their bindings have no fields with defaults.
 	case *ateapi.EgressPolicy:
 		applyEgressPolicyDefaults(v)
 	case *ateapi.ExternalVolume:

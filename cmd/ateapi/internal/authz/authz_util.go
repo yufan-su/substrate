@@ -81,6 +81,13 @@ const (
 	RelationCanMintActorJWT         = "can_mint_actor_jwt"
 	RelationCanMintActorCertificate = "can_mint_actor_certificate"
 
+	RelationCanCreateEgressExtension       = "can_create_egress_extension"
+	RelationCanListEgressExtensions        = "can_list_egress_extensions"
+	RelationCanCreateEgressExtensionPolicy = "can_create_egress_extension_policy"
+	RelationCanGetEgressExtensionPolicy    = "can_get_egress_extension_policy"
+	RelationCanUpdateEgressExtensionPolicy = "can_update_egress_extension_policy"
+	RelationCanDeleteEgressExtensionPolicy = "can_delete_egress_extension_policy"
+
 	RelationCanCreateCSIDriver           = "can_create_csi_driver"
 	RelationCanListCSIDrivers            = "can_list_csi_drivers"
 	RelationCanCreateExternalVolumeClass = "can_create_external_volume_class"
@@ -137,6 +144,11 @@ func AtespaceObject(name string) string {
 // global-scoped.
 func WorkerObject(name string) string {
 	return "worker:" + objectIDReplacer.Replace(name)
+}
+
+// EgressExtensionObject formats an egress extension name as an OpenFGA object string.
+func EgressExtensionObject(name string) string {
+	return "egress_extension:" + objectIDReplacer.Replace(name)
 }
 
 // CSIDriverObject formats a CSI driver name as an OpenFGA object string.

@@ -49,6 +49,7 @@ import (
 	"go.ate.dev/substrate/cmd/ate-setup/internal/config"
 	"go.ate.dev/substrate/cmd/ate-setup/internal/images"
 	"go.ate.dev/substrate/cmd/ate-setup/internal/kube"
+	"go.ate.dev/substrate/internal/preview"
 )
 
 // Splicing the provider selection into the real egress manifest replaces the
@@ -1682,11 +1683,15 @@ func TestApplyAtenetEgressRestartsOnPEPCacheTTL(t *testing.T) {
 	const digest = "sha256:2222222222222222222222222222222222222222222222222222222222222222"
 	src := images.Source{Repo: "example.com/substrate", Tag: "v1.2.3"}
 	for _, tc := range []struct {
-		name        string
-		ttlSet      bool
-		wantRestart bool
+		name         string
+		ttlSet       bool
+		previewGates []string
+		wantRestart  bool
 	}{
 		{name: "restarts when PEP cache TTL set", ttlSet: true, wantRestart: true},
+		{name: "restarts when EgressExtensions enabled", previewGates: []string{string(preview.GateEgressExtensions)}, wantRestart: true},
+		{name: "restarts when ALL preview gates enabled", previewGates: []string{preview.All}, wantRestart: true},
+		{name: "no restart when unrelated preview gate enabled", previewGates: []string{string(preview.GateIngressCache)}, wantRestart: false},
 		{name: "no restart when unset", ttlSet: false, wantRestart: false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1724,6 +1729,7 @@ func TestApplyAtenetEgressRestartsOnPEPCacheTTL(t *testing.T) {
 					Images:               src,
 					EgressPEPCacheTTL:    0,
 					EgressPEPCacheTTLSet: tc.ttlSet,
+					PreviewGates:         tc.previewGates,
 				},
 				Kube: kube.NewFromClients(nil, cs, dc, cs.Discovery()),
 				resolver: images.NewPrebuilt(src, func(context.Context, string) (string, error) {
@@ -2459,4 +2465,431 @@ func TestRustfsMatchesKindStorageConfig(t *testing.T) {
 	if server["RUSTFS_ACCESS_KEY"] != want["AWS_ACCESS_KEY_ID"] || server["RUSTFS_SECRET_KEY"] != want["AWS_SECRET_ACCESS_KEY"] {
 		t.Errorf("rustfs keys = %q/%q, want the ate-storage-credentials keys", server["RUSTFS_ACCESS_KEY"], server["RUSTFS_SECRET_KEY"])
 	}
+}
+
+func TestRenderAtenetEgressManifestEgressExtensions(t *testing.T) {
+	const digest = "sha256:4444444444444444444444444444444444444444444444444444444444444444"
+	src := images.Source{Repo: "example.com/substrate", Tag: "v1.2.3"}
+	root := repoRoot(t)
+
+	render := func(t *testing.T, cfg *config.Config) ([]byte, error) {
+		t.Helper()
+		cfg.Root = root
+		cfg.Images = src
+		if cfg.Router == "" {
+			cfg.Router = config.RouterEnvoy
+		}
+		e := &Env{
+			Cfg: cfg,
+			resolver: images.NewPrebuilt(src, func(context.Context, string) (string, error) {
+				return digest, nil
+			}),
+		}
+		return e.renderAtenetEgressManifest(t.Context(), nil)
+	}
+
+	envoyBootstrap := func(t *testing.T, manifest []byte) (string, map[string]any) {
+		t.Helper()
+		for _, doc := range strings.Split(string(manifest), "\n---\n") {
+			var cm corev1.ConfigMap
+			if err := yaml.Unmarshal([]byte(doc), &cm); err != nil {
+				t.Fatalf("manifest document is not valid YAML: %v", err)
+			}
+			if cm.Kind == "ConfigMap" && cm.Name == "atenet-egress" {
+				raw := cm.Data["envoy.yaml"]
+				var parsed map[string]any
+				if err := yaml.Unmarshal([]byte(raw), &parsed); err != nil {
+					t.Fatalf("envoy.yaml is not valid YAML: %v", err)
+				}
+				return raw, parsed
+			}
+		}
+		t.Fatal("rendered manifest has no atenet-egress ConfigMap")
+		return "", nil
+	}
+
+	// describeFilter produces a stable label for each HTTP filter so the test
+	// asserts the full pipeline order rather than only relative pairs.
+	describeFilter := func(f map[string]any) string {
+		name, _ := f["name"].(string)
+		switch name {
+		case "envoy.filters.http.dynamic_modules":
+			tc, _ := f["typed_config"].(map[string]any)
+			fn, _ := tc["filter_name"].(string)
+			return "dynamic_modules:" + fn
+		case "envoy.filters.http.ext_proc":
+			tc, _ := f["typed_config"].(map[string]any)
+			sp, _ := tc["stat_prefix"].(string)
+			return "ext_proc:" + sp
+		case "envoy.filters.http.set_filter_state":
+			tc, _ := f["typed_config"].(map[string]any)
+			entries, _ := tc["on_request_headers"].([]any)
+			var keys []string
+			for _, raw := range entries {
+				entry, _ := raw.(map[string]any)
+				k, _ := entry["object_key"].(string)
+				keys = append(keys, k)
+			}
+			return "set_filter_state:" + strings.Join(keys, ",")
+		case "envoy.filters.http.composite":
+			tc, _ := f["typed_config"].(map[string]any)
+			matcher, _ := tc["matcher"].(map[string]any)
+			ml, _ := matcher["matcher_list"].(map[string]any)
+			matchers, _ := ml["matchers"].([]any)
+			if len(matchers) > 0 {
+				m, _ := matchers[0].(map[string]any)
+				onMatch, _ := m["on_match"].(map[string]any)
+				action, _ := onMatch["action"].(map[string]any)
+				actionTC, _ := action["typed_config"].(map[string]any)
+				inner, _ := actionTC["typed_config"].(map[string]any)
+				innerName, _ := inner["name"].(string)
+				innerTC, _ := inner["typed_config"].(map[string]any)
+				switch innerName {
+				case "envoy.filters.http.ext_proc":
+					sp, _ := innerTC["stat_prefix"].(string)
+					return "composite:ext_proc:" + sp
+				case "envoy.filters.http.dynamic_modules":
+					fn, _ := innerTC["filter_name"].(string)
+					return "composite:dynamic_modules:" + fn
+				}
+			}
+		}
+		return name
+	}
+
+	chainFilters := func(t *testing.T, bootstrap map[string]any, chainName string) []map[string]any {
+		t.Helper()
+		staticRes, _ := bootstrap["static_resources"].(map[string]any)
+		listeners, _ := staticRes["listeners"].([]any)
+		for _, rawL := range listeners {
+			l, _ := rawL.(map[string]any)
+			if l["name"] != "mitm_listener" {
+				continue
+			}
+			fcs, _ := l["filter_chains"].([]any)
+			for _, rawFC := range fcs {
+				fc, _ := rawFC.(map[string]any)
+				if fc["name"] != chainName {
+					continue
+				}
+				filters, _ := fc["filters"].([]any)
+				for _, rawF := range filters {
+					f, _ := rawF.(map[string]any)
+					if f["name"] != "envoy.filters.network.http_connection_manager" {
+						continue
+					}
+					tc, _ := f["typed_config"].(map[string]any)
+					httpFilters, _ := tc["http_filters"].([]any)
+					out := make([]map[string]any, 0, len(httpFilters))
+					for _, hf := range httpFilters {
+						m, _ := hf.(map[string]any)
+						out = append(out, m)
+					}
+					return out
+				}
+			}
+		}
+		t.Fatalf("filter chain %q not found in mitm_listener", chainName)
+		return nil
+	}
+
+	for _, tc := range []struct {
+		name  string
+		gates []string
+	}{
+		{name: "gate off"},
+		{name: "unrelated gate", gates: []string{string(preview.GateIngressCache)}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out, err := render(t, &config.Config{PreviewGates: tc.gates})
+			if err != nil {
+				t.Fatalf("renderAtenetEgressManifest() error = %v", err)
+			}
+			envoyYAML, parsed := envoyBootstrap(t, out)
+			for _, forbidden := range []string{"egress_xds", "egress_extension_enforce", "egress_extension_observe", "egress_inject_mitm", "egress_inject_cleartext"} {
+				if strings.Contains(envoyYAML, forbidden) {
+					t.Errorf("unspliced envoy.yaml unexpectedly contains %q", forbidden)
+				}
+			}
+			if _, ok := parsed["dynamic_resources"]; ok {
+				t.Error("unspliced envoy.yaml unexpectedly defines dynamic_resources")
+			}
+		})
+	}
+
+	for _, tc := range []struct {
+		name  string
+		gates []string
+	}{
+		{name: "EgressExtensions", gates: []string{string(preview.GateEgressExtensions)}},
+		{name: "ALL", gates: []string{preview.All}},
+	} {
+		t.Run("gate on/"+tc.name, func(t *testing.T) {
+			out, err := render(t, &config.Config{PreviewGates: tc.gates})
+			if err != nil {
+				t.Fatalf("renderAtenetEgressManifest() error = %v", err)
+			}
+			envoyYAML, parsed := envoyBootstrap(t, out)
+
+			for _, line := range strings.Split(envoyYAML, "\n") {
+				if strings.HasPrefix(strings.TrimSpace(line), "#ATE_EGRESS_EXTENSIONS_") {
+					t.Errorf("spliced envoy.yaml still contains marker line: %q", line)
+				}
+			}
+
+			// Verify dynamic_resources.cds_config.
+			dynRes, _ := parsed["dynamic_resources"].(map[string]any)
+			cdsCfg, _ := dynRes["cds_config"].(map[string]any)
+			if got := cdsCfg["resource_api_version"]; got != "V3" {
+				t.Errorf("dynamic_resources.cds_config.resource_api_version = %v, want V3", got)
+			}
+			cdsAPI, _ := cdsCfg["api_config_source"].(map[string]any)
+			if got := cdsAPI["api_type"]; got != "GRPC" {
+				t.Errorf("cds_config.api_config_source.api_type = %v, want GRPC", got)
+			}
+			if got := cdsAPI["transport_api_version"]; got != "V3" {
+				t.Errorf("cds_config.api_config_source.transport_api_version = %v, want V3", got)
+			}
+			cdsSvcs, _ := cdsAPI["grpc_services"].([]any)
+			if len(cdsSvcs) != 1 {
+				t.Fatalf("cds_config grpc_services len = %d, want 1", len(cdsSvcs))
+			}
+			cdsSvc, _ := cdsSvcs[0].(map[string]any)
+			cdsEnvoyGRPC, _ := cdsSvc["envoy_grpc"].(map[string]any)
+			if got := cdsEnvoyGRPC["cluster_name"]; got != "egress_xds" {
+				t.Errorf("cds_config cluster_name = %v, want egress_xds", got)
+			}
+
+			// Verify egress_xds static cluster.
+			staticRes, _ := parsed["static_resources"].(map[string]any)
+			clusters, _ := staticRes["clusters"].([]any)
+			var xdsCluster map[string]any
+			for _, rawC := range clusters {
+				c, _ := rawC.(map[string]any)
+				if c["name"] == "egress_xds" {
+					xdsCluster = c
+					break
+				}
+			}
+			if xdsCluster == nil {
+				t.Fatal("static_resources.clusters is missing egress_xds")
+			}
+			if got := xdsCluster["type"]; got != "STATIC" {
+				t.Errorf("egress_xds.type = %v, want STATIC", got)
+			}
+			if got := xdsCluster["lb_policy"]; got != "ROUND_ROBIN" {
+				t.Errorf("egress_xds.lb_policy = %v, want ROUND_ROBIN", got)
+			}
+			if got := xdsCluster["connect_timeout"]; got != "1s" {
+				t.Errorf("egress_xds.connect_timeout = %v, want 1s", got)
+			}
+			protoOpts, _ := xdsCluster["typed_extension_protocol_options"].(map[string]any)
+			httpOpts, _ := protoOpts["envoy.extensions.upstreams.http.v3.HttpProtocolOptions"].(map[string]any)
+			explicitHTTP, _ := httpOpts["explicit_http_config"].(map[string]any)
+			if _, ok := explicitHTTP["http2_protocol_options"]; !ok {
+				t.Errorf("egress_xds is missing explicit HTTP/2 options: %v", httpOpts)
+			}
+			la, _ := xdsCluster["load_assignment"].(map[string]any)
+			eps, _ := la["endpoints"].([]any)
+			if len(eps) != 1 {
+				t.Fatalf("egress_xds endpoints len = %d, want 1", len(eps))
+			}
+			lbEps, _ := eps[0].(map[string]any)["lb_endpoints"].([]any)
+			if len(lbEps) != 1 {
+				t.Fatalf("egress_xds lb_endpoints len = %d, want 1", len(lbEps))
+			}
+			sa, _ := lbEps[0].(map[string]any)["endpoint"].(map[string]any)["address"].(map[string]any)["socket_address"].(map[string]any)
+			if sa["address"] != "127.0.0.1" || sa["port_value"] != float64(18000) {
+				t.Errorf("egress_xds socket_address = %v, want 127.0.0.1:18000", sa)
+			}
+
+			// Verify exact HTTP filter ordering on egress_tls_mitm and egress_cleartext.
+			mitmFilters := chainFilters(t, parsed, "egress_tls_mitm")
+			var gotMitm []string
+			for _, f := range mitmFilters {
+				gotMitm = append(gotMitm, describeFilter(f))
+			}
+			wantMitm := []string{
+				"dynamic_modules:envoy_substrate_egress_pep",
+				"composite:ext_proc:egress_policy_mitm",
+				"composite:dynamic_modules:envoy_substrate_egress_policy_store",
+				"set_filter_state:envoy.upstream.dynamic_host",
+				"set_filter_state:dev.ate.egress.apply_effects",
+				"egress_extension_enforce",
+				"egress_extension_observe",
+				"composite:ext_proc:egress_inject_mitm",
+				"set_filter_state:envoy.tls.certificate_mappers.on_demand_secret",
+				"envoy.filters.http.dynamic_forward_proxy",
+				"envoy.filters.http.router",
+			}
+			if !slices.Equal(gotMitm, wantMitm) {
+				t.Errorf("egress_tls_mitm http_filters =\n  %v\nwant:\n  %v", gotMitm, wantMitm)
+			}
+
+			cleartextFilters := chainFilters(t, parsed, "egress_cleartext")
+			var gotCleartext []string
+			for _, f := range cleartextFilters {
+				gotCleartext = append(gotCleartext, describeFilter(f))
+			}
+			wantCleartext := []string{
+				"ext_proc:egress_policy_cleartext",
+				"set_filter_state:envoy.upstream.dynamic_host",
+				"set_filter_state:dev.ate.egress.apply_effects",
+				"egress_extension_enforce",
+				"egress_extension_observe",
+				"composite:ext_proc:egress_inject_cleartext",
+				"envoy.filters.http.dynamic_forward_proxy",
+				"envoy.filters.http.router",
+			}
+			if !slices.Equal(gotCleartext, wantCleartext) {
+				t.Errorf("egress_cleartext http_filters =\n  %v\nwant:\n  %v", gotCleartext, wantCleartext)
+			}
+
+			// Verify spliced filter internals on both chains.
+			checkChainDetails := func(t *testing.T, chainName string, filters []map[string]any, applyIdx int, wantStatPrefix string, wantAttrs []string) {
+				t.Helper()
+				applyTC, _ := filters[applyIdx]["typed_config"].(map[string]any)
+				applyEntries, _ := applyTC["on_request_headers"].([]any)
+				if len(applyEntries) != 1 {
+					t.Fatalf("%s apply_effects set_filter_state entries = %d, want 1", chainName, len(applyEntries))
+				}
+				entry, _ := applyEntries[0].(map[string]any)
+				if entry["factory_key"] != "envoy.string" {
+					t.Errorf("%s apply_effects factory_key = %v, want envoy.string", chainName, entry["factory_key"])
+				}
+				if skip, _ := entry["skip_if_empty"].(bool); !skip {
+					t.Errorf("%s apply_effects skip_if_empty = %v, want true", chainName, entry["skip_if_empty"])
+				}
+				fs, _ := entry["format_string"].(map[string]any)
+				if omit, _ := fs["omit_empty_values"].(bool); !omit {
+					t.Errorf("%s apply_effects omit_empty_values = %v, want true", chainName, fs["omit_empty_values"])
+				}
+				tfs, _ := fs["text_format_source"].(map[string]any)
+				if tfs["inline_string"] != "%DYNAMIC_METADATA(dev.ate.egress:apply_effects)%" {
+					t.Errorf("%s apply_effects inline_string = %v", chainName, tfs["inline_string"])
+				}
+
+				for offset, slotName := range []string{"egress_extension_enforce", "egress_extension_observe"} {
+					ecds := filters[applyIdx+1+offset]
+					if ecds["name"] != slotName {
+						t.Errorf("%s slot = %v, want %s", chainName, ecds["name"], slotName)
+					}
+					cd, _ := ecds["config_discovery"].(map[string]any)
+					if warm, _ := cd["apply_default_config_without_warming"].(bool); !warm {
+						t.Errorf("%s %s apply_default_config_without_warming = %v, want true", chainName, slotName, cd["apply_default_config_without_warming"])
+					}
+					defCfg, _ := cd["default_config"].(map[string]any)
+					if defCfg["@type"] != "type.googleapis.com/envoy.extensions.filters.http.header_mutation.v3.HeaderMutation" {
+						t.Errorf("%s %s default_config.@type = %v", chainName, slotName, defCfg["@type"])
+					}
+					rawTypeURLs, _ := cd["type_urls"].([]any)
+					var gotTypeURLs []string
+					for _, u := range rawTypeURLs {
+						s, _ := u.(string)
+						gotTypeURLs = append(gotTypeURLs, s)
+					}
+					wantTypeURLs := []string{
+						"type.googleapis.com/envoy.extensions.filters.http.ext_proc.v3.ExternalProcessor",
+						"type.googleapis.com/envoy.extensions.filters.http.header_mutation.v3.HeaderMutation",
+					}
+					if !slices.Equal(gotTypeURLs, wantTypeURLs) {
+						t.Errorf("%s %s type_urls = %v, want %v", chainName, slotName, gotTypeURLs, wantTypeURLs)
+					}
+					cs, _ := cd["config_source"].(map[string]any)
+					if cs["resource_api_version"] != "V3" {
+						t.Errorf("%s %s resource_api_version = %v, want V3", chainName, slotName, cs["resource_api_version"])
+					}
+					apiCfg, _ := cs["api_config_source"].(map[string]any)
+					if apiCfg["api_type"] != "GRPC" || apiCfg["transport_api_version"] != "V3" {
+						t.Errorf("%s %s api_config_source = %v, want GRPC/V3", chainName, slotName, apiCfg)
+					}
+				}
+
+				comp := filters[applyIdx+3]
+				compTC, _ := comp["typed_config"].(map[string]any)
+				matcher, _ := compTC["matcher"].(map[string]any)
+				ml, _ := matcher["matcher_list"].(map[string]any)
+				matchers, _ := ml["matchers"].([]any)
+				if len(matchers) != 1 {
+					t.Fatalf("%s composite matchers len = %d, want 1", chainName, len(matchers))
+				}
+				m, _ := matchers[0].(map[string]any)
+				pred, _ := m["predicate"].(map[string]any)
+				if _, hasNot := pred["not_matcher"]; hasNot {
+					t.Errorf("%s composite inject predicate must be a positive match, not not_matcher", chainName)
+				}
+				sp, _ := pred["single_predicate"].(map[string]any)
+				inputTC, _ := sp["input"].(map[string]any)["typed_config"].(map[string]any)
+				if inputTC["key"] != "dev.ate.egress.apply_effects" {
+					t.Errorf("%s composite predicate key = %v, want dev.ate.egress.apply_effects", chainName, inputTC["key"])
+				}
+				vm, _ := sp["value_match"].(map[string]any)
+				if vm["exact"] != "true" {
+					t.Errorf("%s composite predicate exact = %v, want true", chainName, vm["exact"])
+				}
+				inner, _ := m["on_match"].(map[string]any)["action"].(map[string]any)["typed_config"].(map[string]any)["typed_config"].(map[string]any)
+				extTC, _ := inner["typed_config"].(map[string]any)
+				if extTC["stat_prefix"] != wantStatPrefix {
+					t.Errorf("%s inject stat_prefix = %v, want %s", chainName, extTC["stat_prefix"], wantStatPrefix)
+				}
+				if allow, _ := extTC["failure_mode_allow"].(bool); allow {
+					t.Errorf("%s inject failure_mode_allow = true, want false", chainName)
+				}
+				rawAttrs, _ := extTC["request_attributes"].([]any)
+				var gotAttrs []string
+				for _, a := range rawAttrs {
+					s, _ := a.(string)
+					gotAttrs = append(gotAttrs, s)
+				}
+				if !slices.Equal(gotAttrs, wantAttrs) {
+					t.Errorf("%s inject request_attributes = %v, want %v", chainName, gotAttrs, wantAttrs)
+				}
+				recv, _ := extTC["metadata_options"].(map[string]any)["receiving_namespaces"].(map[string]any)["untyped"].([]any)
+				if len(recv) != 1 || recv[0] != "dev.ate.egress" {
+					t.Errorf("%s inject receiving_namespaces.untyped = %v, want [dev.ate.egress]", chainName, recv)
+				}
+			}
+
+			checkChainDetails(t, "egress_tls_mitm", mitmFilters, 4, "egress_inject_mitm", []string{
+				"xds.filter_chain_name",
+				"filter_state['dev.ate.actor.identity']",
+				"filter_state['dev.ate.actor.uid']",
+				"filter_state['dev.ate.connect.authority']",
+				"connection.requested_server_name",
+				"filter_state['dev.ate.egress.apply_effects']",
+			})
+			checkChainDetails(t, "egress_cleartext", cleartextFilters, 2, "egress_inject_cleartext", []string{
+				"xds.filter_chain_name",
+				"filter_state['dev.ate.actor.identity']",
+				"filter_state['dev.ate.actor.uid']",
+				"filter_state['dev.ate.connect.authority']",
+				"filter_state['dev.ate.egress.apply_effects']",
+			})
+		})
+	}
+
+	for _, gates := range [][]string{{string(preview.GateEgressExtensions)}, {preview.All}} {
+		t.Run("rejects simultaneous AdditionalEgressExtprocService/"+strings.Join(gates, ","), func(t *testing.T) {
+			_, err := render(t, &config.Config{
+				AdditionalEgressExtprocService: "ate-system/foo:50051",
+				PreviewGates:                   gates,
+			})
+			if err == nil {
+				t.Fatal("renderAtenetEgressManifest() succeeded with both AdditionalEgressExtprocService and EgressExtensions")
+			}
+		})
+	}
+
+	t.Run("agentgateway ignores EgressExtensions splicing", func(t *testing.T) {
+		out, err := render(t, &config.Config{
+			Router:       config.RouterAgentgateway,
+			PreviewGates: []string{preview.All},
+		})
+		if err != nil {
+			t.Fatalf("renderAtenetEgressManifest(agentgateway, ALL) error = %v", err)
+		}
+		if strings.Contains(string(out), "egress_xds") || strings.Contains(string(out), "egress_extension_enforce") {
+			t.Error("agentgateway egress manifest unexpectedly contains Envoy egress extension config")
+		}
+	})
 }

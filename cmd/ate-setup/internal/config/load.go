@@ -506,6 +506,22 @@ func validateResolved(cfg *Config, r *Resolved) error {
 		gates, _ := r.Value("preview")
 		return fmt.Errorf("%w (from %s)", err, gates.From.Describe(gates.Setting))
 	}
+	if cfg.AdditionalEgressExtprocService != "" {
+		gates, err := preview.New(cfg.PreviewGates...)
+		if err != nil {
+			previewVal, _ := r.Value("preview")
+			return fmt.Errorf("%w (from %s)", err, previewVal.From.Describe(previewVal.Setting))
+		}
+		if gates.IsEnabled(preview.GateEgressExtensions) {
+			extproc, _ := r.Value("atenet.egress.additionalExtprocService")
+			previewVal, _ := r.Value("preview")
+			return &ConflictError{
+				A:   extproc,
+				B:   previewVal,
+				Why: fmt.Sprintf("an additional ext_proc filter cannot be combined with preview gate %s", preview.GateEgressExtensions),
+			}
+		}
+	}
 	// Parsed here so a malformed provider is rejected with the rest of the
 	// configuration rather than part-way through a deploy. Whether one is
 	// required at all is the deploy's question, not this one's.

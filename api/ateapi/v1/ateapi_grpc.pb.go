@@ -92,6 +92,15 @@ const (
 	Control_CreateAtespaceAccessPolicy_FullMethodName          = "/substrate.ateapi.v1.Control/CreateAtespaceAccessPolicy"
 	Control_UpdateAtespaceAccessPolicy_FullMethodName          = "/substrate.ateapi.v1.Control/UpdateAtespaceAccessPolicy"
 	Control_DeleteAtespaceAccessPolicy_FullMethodName          = "/substrate.ateapi.v1.Control/DeleteAtespaceAccessPolicy"
+	Control_CreateEgressExtension_FullMethodName               = "/substrate.ateapi.v1.Control/CreateEgressExtension"
+	Control_GetEgressExtension_FullMethodName                  = "/substrate.ateapi.v1.Control/GetEgressExtension"
+	Control_ListEgressExtensions_FullMethodName                = "/substrate.ateapi.v1.Control/ListEgressExtensions"
+	Control_UpdateEgressExtension_FullMethodName               = "/substrate.ateapi.v1.Control/UpdateEgressExtension"
+	Control_DeleteEgressExtension_FullMethodName               = "/substrate.ateapi.v1.Control/DeleteEgressExtension"
+	Control_CreateAtespaceEgressExtensionPolicy_FullMethodName = "/substrate.ateapi.v1.Control/CreateAtespaceEgressExtensionPolicy"
+	Control_GetAtespaceEgressExtensionPolicy_FullMethodName    = "/substrate.ateapi.v1.Control/GetAtespaceEgressExtensionPolicy"
+	Control_UpdateAtespaceEgressExtensionPolicy_FullMethodName = "/substrate.ateapi.v1.Control/UpdateAtespaceEgressExtensionPolicy"
+	Control_DeleteAtespaceEgressExtensionPolicy_FullMethodName = "/substrate.ateapi.v1.Control/DeleteAtespaceEgressExtensionPolicy"
 )
 
 // ControlClient is the client API for Control service.
@@ -259,6 +268,26 @@ type ControlClient interface {
 	UpdateAtespaceAccessPolicy(ctx context.Context, in *UpdateAtespaceAccessPolicyRequest, opts ...grpc.CallOption) (*AccessPolicy, error)
 	// Delete the access policy resource nested under an Atespace.
 	DeleteAtespaceAccessPolicy(ctx context.Context, in *DeleteAtespaceAccessPolicyRequest, opts ...grpc.CallOption) (*AccessPolicy, error)
+	// Register an egress extension without installing it in a gateway.
+	CreateEgressExtension(ctx context.Context, in *CreateEgressExtensionRequest, opts ...grpc.CallOption) (*EgressExtension, error)
+	// Get a global egress extension registration.
+	GetEgressExtension(ctx context.Context, in *GetEgressExtensionRequest, opts ...grpc.CallOption) (*EgressExtension, error)
+	// List global egress extension registrations.
+	ListEgressExtensions(ctx context.Context, in *ListEgressExtensionsRequest, opts ...grpc.CallOption) (*ListEgressExtensionsResponse, error)
+	// Replace a registration. Only the enforcement timeout may change.
+	UpdateEgressExtension(ctx context.Context, in *UpdateEgressExtensionRequest, opts ...grpc.CallOption) (*EgressExtension, error)
+	// Delete a registration. Returns `FAILED_PRECONDITION` while a policy
+	// references it.
+	DeleteEgressExtension(ctx context.Context, in *DeleteEgressExtensionRequest, opts ...grpc.CallOption) (*EgressExtension, error)
+	// Create an Atespace's egress extension policy.
+	CreateAtespaceEgressExtensionPolicy(ctx context.Context, in *CreateAtespaceEgressExtensionPolicyRequest, opts ...grpc.CallOption) (*EgressExtensionPolicy, error)
+	// Get an Atespace's egress extension policy.
+	GetAtespaceEgressExtensionPolicy(ctx context.Context, in *GetAtespaceEgressExtensionPolicyRequest, opts ...grpc.CallOption) (*EgressExtensionPolicy, error)
+	// Replace all bindings in an Atespace's egress extension policy.
+	UpdateAtespaceEgressExtensionPolicy(ctx context.Context, in *UpdateAtespaceEgressExtensionPolicyRequest, opts ...grpc.CallOption) (*EgressExtensionPolicy, error)
+	// Remove all bindings by deleting the policy. This remains available
+	// when the preview gate is disabled.
+	DeleteAtespaceEgressExtensionPolicy(ctx context.Context, in *DeleteAtespaceEgressExtensionPolicyRequest, opts ...grpc.CallOption) (*EgressExtensionPolicy, error)
 }
 
 type controlClient struct {
@@ -859,6 +888,96 @@ func (c *controlClient) DeleteAtespaceAccessPolicy(ctx context.Context, in *Dele
 	return out, nil
 }
 
+func (c *controlClient) CreateEgressExtension(ctx context.Context, in *CreateEgressExtensionRequest, opts ...grpc.CallOption) (*EgressExtension, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(EgressExtension)
+	err := c.cc.Invoke(ctx, Control_CreateEgressExtension_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *controlClient) GetEgressExtension(ctx context.Context, in *GetEgressExtensionRequest, opts ...grpc.CallOption) (*EgressExtension, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(EgressExtension)
+	err := c.cc.Invoke(ctx, Control_GetEgressExtension_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *controlClient) ListEgressExtensions(ctx context.Context, in *ListEgressExtensionsRequest, opts ...grpc.CallOption) (*ListEgressExtensionsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListEgressExtensionsResponse)
+	err := c.cc.Invoke(ctx, Control_ListEgressExtensions_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *controlClient) UpdateEgressExtension(ctx context.Context, in *UpdateEgressExtensionRequest, opts ...grpc.CallOption) (*EgressExtension, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(EgressExtension)
+	err := c.cc.Invoke(ctx, Control_UpdateEgressExtension_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *controlClient) DeleteEgressExtension(ctx context.Context, in *DeleteEgressExtensionRequest, opts ...grpc.CallOption) (*EgressExtension, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(EgressExtension)
+	err := c.cc.Invoke(ctx, Control_DeleteEgressExtension_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *controlClient) CreateAtespaceEgressExtensionPolicy(ctx context.Context, in *CreateAtespaceEgressExtensionPolicyRequest, opts ...grpc.CallOption) (*EgressExtensionPolicy, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(EgressExtensionPolicy)
+	err := c.cc.Invoke(ctx, Control_CreateAtespaceEgressExtensionPolicy_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *controlClient) GetAtespaceEgressExtensionPolicy(ctx context.Context, in *GetAtespaceEgressExtensionPolicyRequest, opts ...grpc.CallOption) (*EgressExtensionPolicy, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(EgressExtensionPolicy)
+	err := c.cc.Invoke(ctx, Control_GetAtespaceEgressExtensionPolicy_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *controlClient) UpdateAtespaceEgressExtensionPolicy(ctx context.Context, in *UpdateAtespaceEgressExtensionPolicyRequest, opts ...grpc.CallOption) (*EgressExtensionPolicy, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(EgressExtensionPolicy)
+	err := c.cc.Invoke(ctx, Control_UpdateAtespaceEgressExtensionPolicy_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *controlClient) DeleteAtespaceEgressExtensionPolicy(ctx context.Context, in *DeleteAtespaceEgressExtensionPolicyRequest, opts ...grpc.CallOption) (*EgressExtensionPolicy, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(EgressExtensionPolicy)
+	err := c.cc.Invoke(ctx, Control_DeleteAtespaceEgressExtensionPolicy_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // ControlServer is the server API for Control service.
 // All implementations must embed UnimplementedControlServer
 // for forward compatibility.
@@ -1024,6 +1143,26 @@ type ControlServer interface {
 	UpdateAtespaceAccessPolicy(context.Context, *UpdateAtespaceAccessPolicyRequest) (*AccessPolicy, error)
 	// Delete the access policy resource nested under an Atespace.
 	DeleteAtespaceAccessPolicy(context.Context, *DeleteAtespaceAccessPolicyRequest) (*AccessPolicy, error)
+	// Register an egress extension without installing it in a gateway.
+	CreateEgressExtension(context.Context, *CreateEgressExtensionRequest) (*EgressExtension, error)
+	// Get a global egress extension registration.
+	GetEgressExtension(context.Context, *GetEgressExtensionRequest) (*EgressExtension, error)
+	// List global egress extension registrations.
+	ListEgressExtensions(context.Context, *ListEgressExtensionsRequest) (*ListEgressExtensionsResponse, error)
+	// Replace a registration. Only the enforcement timeout may change.
+	UpdateEgressExtension(context.Context, *UpdateEgressExtensionRequest) (*EgressExtension, error)
+	// Delete a registration. Returns `FAILED_PRECONDITION` while a policy
+	// references it.
+	DeleteEgressExtension(context.Context, *DeleteEgressExtensionRequest) (*EgressExtension, error)
+	// Create an Atespace's egress extension policy.
+	CreateAtespaceEgressExtensionPolicy(context.Context, *CreateAtespaceEgressExtensionPolicyRequest) (*EgressExtensionPolicy, error)
+	// Get an Atespace's egress extension policy.
+	GetAtespaceEgressExtensionPolicy(context.Context, *GetAtespaceEgressExtensionPolicyRequest) (*EgressExtensionPolicy, error)
+	// Replace all bindings in an Atespace's egress extension policy.
+	UpdateAtespaceEgressExtensionPolicy(context.Context, *UpdateAtespaceEgressExtensionPolicyRequest) (*EgressExtensionPolicy, error)
+	// Remove all bindings by deleting the policy. This remains available
+	// when the preview gate is disabled.
+	DeleteAtespaceEgressExtensionPolicy(context.Context, *DeleteAtespaceEgressExtensionPolicyRequest) (*EgressExtensionPolicy, error)
 	mustEmbedUnimplementedControlServer()
 }
 
@@ -1210,6 +1349,33 @@ func (UnimplementedControlServer) UpdateAtespaceAccessPolicy(context.Context, *U
 }
 func (UnimplementedControlServer) DeleteAtespaceAccessPolicy(context.Context, *DeleteAtespaceAccessPolicyRequest) (*AccessPolicy, error) {
 	return nil, status.Error(codes.Unimplemented, "method DeleteAtespaceAccessPolicy not implemented")
+}
+func (UnimplementedControlServer) CreateEgressExtension(context.Context, *CreateEgressExtensionRequest) (*EgressExtension, error) {
+	return nil, status.Error(codes.Unimplemented, "method CreateEgressExtension not implemented")
+}
+func (UnimplementedControlServer) GetEgressExtension(context.Context, *GetEgressExtensionRequest) (*EgressExtension, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetEgressExtension not implemented")
+}
+func (UnimplementedControlServer) ListEgressExtensions(context.Context, *ListEgressExtensionsRequest) (*ListEgressExtensionsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListEgressExtensions not implemented")
+}
+func (UnimplementedControlServer) UpdateEgressExtension(context.Context, *UpdateEgressExtensionRequest) (*EgressExtension, error) {
+	return nil, status.Error(codes.Unimplemented, "method UpdateEgressExtension not implemented")
+}
+func (UnimplementedControlServer) DeleteEgressExtension(context.Context, *DeleteEgressExtensionRequest) (*EgressExtension, error) {
+	return nil, status.Error(codes.Unimplemented, "method DeleteEgressExtension not implemented")
+}
+func (UnimplementedControlServer) CreateAtespaceEgressExtensionPolicy(context.Context, *CreateAtespaceEgressExtensionPolicyRequest) (*EgressExtensionPolicy, error) {
+	return nil, status.Error(codes.Unimplemented, "method CreateAtespaceEgressExtensionPolicy not implemented")
+}
+func (UnimplementedControlServer) GetAtespaceEgressExtensionPolicy(context.Context, *GetAtespaceEgressExtensionPolicyRequest) (*EgressExtensionPolicy, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetAtespaceEgressExtensionPolicy not implemented")
+}
+func (UnimplementedControlServer) UpdateAtespaceEgressExtensionPolicy(context.Context, *UpdateAtespaceEgressExtensionPolicyRequest) (*EgressExtensionPolicy, error) {
+	return nil, status.Error(codes.Unimplemented, "method UpdateAtespaceEgressExtensionPolicy not implemented")
+}
+func (UnimplementedControlServer) DeleteAtespaceEgressExtensionPolicy(context.Context, *DeleteAtespaceEgressExtensionPolicyRequest) (*EgressExtensionPolicy, error) {
+	return nil, status.Error(codes.Unimplemented, "method DeleteAtespaceEgressExtensionPolicy not implemented")
 }
 func (UnimplementedControlServer) mustEmbedUnimplementedControlServer() {}
 func (UnimplementedControlServer) testEmbeddedByValue()                 {}
@@ -2294,6 +2460,168 @@ func _Control_DeleteAtespaceAccessPolicy_Handler(srv interface{}, ctx context.Co
 	return interceptor(ctx, in, info, handler)
 }
 
+func _Control_CreateEgressExtension_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CreateEgressExtensionRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ControlServer).CreateEgressExtension(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Control_CreateEgressExtension_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ControlServer).CreateEgressExtension(ctx, req.(*CreateEgressExtensionRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Control_GetEgressExtension_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetEgressExtensionRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ControlServer).GetEgressExtension(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Control_GetEgressExtension_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ControlServer).GetEgressExtension(ctx, req.(*GetEgressExtensionRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Control_ListEgressExtensions_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListEgressExtensionsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ControlServer).ListEgressExtensions(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Control_ListEgressExtensions_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ControlServer).ListEgressExtensions(ctx, req.(*ListEgressExtensionsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Control_UpdateEgressExtension_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(UpdateEgressExtensionRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ControlServer).UpdateEgressExtension(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Control_UpdateEgressExtension_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ControlServer).UpdateEgressExtension(ctx, req.(*UpdateEgressExtensionRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Control_DeleteEgressExtension_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(DeleteEgressExtensionRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ControlServer).DeleteEgressExtension(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Control_DeleteEgressExtension_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ControlServer).DeleteEgressExtension(ctx, req.(*DeleteEgressExtensionRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Control_CreateAtespaceEgressExtensionPolicy_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CreateAtespaceEgressExtensionPolicyRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ControlServer).CreateAtespaceEgressExtensionPolicy(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Control_CreateAtespaceEgressExtensionPolicy_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ControlServer).CreateAtespaceEgressExtensionPolicy(ctx, req.(*CreateAtespaceEgressExtensionPolicyRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Control_GetAtespaceEgressExtensionPolicy_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetAtespaceEgressExtensionPolicyRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ControlServer).GetAtespaceEgressExtensionPolicy(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Control_GetAtespaceEgressExtensionPolicy_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ControlServer).GetAtespaceEgressExtensionPolicy(ctx, req.(*GetAtespaceEgressExtensionPolicyRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Control_UpdateAtespaceEgressExtensionPolicy_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(UpdateAtespaceEgressExtensionPolicyRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ControlServer).UpdateAtespaceEgressExtensionPolicy(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Control_UpdateAtespaceEgressExtensionPolicy_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ControlServer).UpdateAtespaceEgressExtensionPolicy(ctx, req.(*UpdateAtespaceEgressExtensionPolicyRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Control_DeleteAtespaceEgressExtensionPolicy_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(DeleteAtespaceEgressExtensionPolicyRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ControlServer).DeleteAtespaceEgressExtensionPolicy(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Control_DeleteAtespaceEgressExtensionPolicy_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ControlServer).DeleteAtespaceEgressExtensionPolicy(ctx, req.(*DeleteAtespaceEgressExtensionPolicyRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // Control_ServiceDesc is the grpc.ServiceDesc for Control service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -2536,6 +2864,42 @@ var Control_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "DeleteAtespaceAccessPolicy",
 			Handler:    _Control_DeleteAtespaceAccessPolicy_Handler,
+		},
+		{
+			MethodName: "CreateEgressExtension",
+			Handler:    _Control_CreateEgressExtension_Handler,
+		},
+		{
+			MethodName: "GetEgressExtension",
+			Handler:    _Control_GetEgressExtension_Handler,
+		},
+		{
+			MethodName: "ListEgressExtensions",
+			Handler:    _Control_ListEgressExtensions_Handler,
+		},
+		{
+			MethodName: "UpdateEgressExtension",
+			Handler:    _Control_UpdateEgressExtension_Handler,
+		},
+		{
+			MethodName: "DeleteEgressExtension",
+			Handler:    _Control_DeleteEgressExtension_Handler,
+		},
+		{
+			MethodName: "CreateAtespaceEgressExtensionPolicy",
+			Handler:    _Control_CreateAtespaceEgressExtensionPolicy_Handler,
+		},
+		{
+			MethodName: "GetAtespaceEgressExtensionPolicy",
+			Handler:    _Control_GetAtespaceEgressExtensionPolicy_Handler,
+		},
+		{
+			MethodName: "UpdateAtespaceEgressExtensionPolicy",
+			Handler:    _Control_UpdateAtespaceEgressExtensionPolicy_Handler,
+		},
+		{
+			MethodName: "DeleteAtespaceEgressExtensionPolicy",
+			Handler:    _Control_DeleteAtespaceEgressExtensionPolicy_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

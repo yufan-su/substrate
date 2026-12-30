@@ -124,6 +124,17 @@ func RequireIngressCache(t testing.TB) {
 	}
 }
 
+// RequireEgressExtensions skips t unless the egress gateway under test supports
+// egress extensions: the EgressExtensions preview gate is on and the dataplane
+// implements it.
+func RequireEgressExtensions(t testing.TB) {
+	t.Helper()
+	RequirePreview(t, preview.GateEgressExtensions)
+	if !CurrentAtenetDataplane().SupportsEgressExtensions() {
+		t.Skipf("the %s dataplane does not implement the %q preview gate", os.Getenv(AtenetDataplaneEnv), preview.GateEgressExtensions)
+	}
+}
+
 // PreviewEnabled reports whether the install under test enabled gate.
 func PreviewEnabled(gate preview.Gate) bool {
 	return mustInstallGates().IsEnabled(gate)

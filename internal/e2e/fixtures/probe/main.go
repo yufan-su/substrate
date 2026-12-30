@@ -438,10 +438,13 @@ func parseFetchHeaders(params []string) (http.Header, error) {
 	return headers, nil
 }
 
-// fetch causes probe to issue an HTTP(S) GET to exercise the actor's egress
-// path. Parameters to the fetch are passed as URL query parameters:
+// fetch causes probe to issue an HTTP(S) GET or POST to exercise the actor's
+// egress path. Parameters to the fetch are passed as URL query parameters:
 //
 //   - url=<URL to fetch>: required.
+//   - method=GET|POST: HTTP method, defaulting to GET. Any other value fails
+//     closed.
+//   - body=<string>: request body for method=POST. Rejected unless method=POST.
 //   - roots=bundle|system|pem: the TLS trust anchors. "bundle" (the default)
 //     loads the projected trust bundle at trustFile; "system" uses the
 //     image's system roots; "pem" trusts only the certificates in ca.
@@ -471,13 +474,33 @@ func parseFetchHeaders(params []string) (http.Header, error) {
 // the escaping that query-string values need.
 func fetch(w http.ResponseWriter, r *http.Request) {
 	resp := map[string]string{}
-	url := r.URL.Query().Get("url")
+	query := r.URL.Query()
+	url := query.Get("url")
 	if url == "" {
 		resp["error"] = "missing url parameter"
 		writeJSON(w, resp)
 		return
 	}
-	roots := r.URL.Query().Get("roots")
+	method := query.Get("method")
+	switch method {
+	case "", http.MethodGet:
+		method = http.MethodGet
+	case http.MethodPost:
+	default:
+		resp["error"] = "unknown method value " + strconv.Quote(method) + " (want GET or POST)"
+		writeJSON(w, resp)
+		return
+	}
+	var reqBody io.Reader
+	if query.Has("body") {
+		if method != http.MethodPost {
+			resp["error"] = "the body parameter requires method=POST"
+			writeJSON(w, resp)
+			return
+		}
+		reqBody = strings.NewReader(query.Get("body"))
+	}
+	roots := query.Get("roots")
 	switch roots {
 	case "", "bundle", "system", "pem":
 	default:
@@ -490,19 +513,19 @@ func fetch(w http.ResponseWriter, r *http.Request) {
 	}
 	// The same fail-closed reasoning: a ca the fetch would ignore, or a
 	// roots=pem with nothing to trust, is a suite bug, not a result.
-	ca := r.URL.Query().Get("ca")
+	ca := query.Get("ca")
 	if (roots == "pem") != (ca != "") {
 		resp["error"] = "the ca parameter goes with roots=pem, and roots=pem needs it"
 		writeJSON(w, resp)
 		return
 	}
-	headers, err := parseFetchHeaders(r.URL.Query()["header"])
+	headers, err := parseFetchHeaders(query["header"])
 	if err != nil {
 		resp["error"] = err.Error()
 		writeJSON(w, resp)
 		return
 	}
-	dial := r.URL.Query().Get("dial")
+	dial := query.Get("dial")
 	if dial != "" {
 		if _, _, err := net.SplitHostPort(dial); err != nil {
 			resp["error"] = "dial parameter: " + err.Error()
@@ -552,7 +575,7 @@ func fetch(w http.ResponseWriter, r *http.Request) {
 	}
 	// The transport is per request, so don't leave its connection idle.
 	defer client.CloseIdleConnections()
-	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, url, nil)
+	req, err := http.NewRequestWithContext(r.Context(), method, url, reqBody)
 	if err != nil {
 		resp["error"] = err.Error()
 		writeJSON(w, resp)

@@ -230,6 +230,105 @@ func TestFetchRejectsMalformedHeader(t *testing.T) {
 	}
 }
 
+func TestFetchMethodAndBody(t *testing.T) {
+	t.Run("allowed methods", func(t *testing.T) {
+		for _, tc := range []struct {
+			name        string
+			query       url.Values
+			wantMethod  string
+			wantBody    string
+			wantContent string
+		}{
+			{
+				name:       "default GET",
+				query:      url.Values{},
+				wantMethod: http.MethodGet,
+			},
+			{
+				name:       "explicit GET",
+				query:      url.Values{"method": {http.MethodGet}},
+				wantMethod: http.MethodGet,
+			},
+			{
+				name:        "POST with JSON body",
+				query:       url.Values{"method": {http.MethodPost}, "body": {`{"jsonrpc":"2.0","id":1}`}, "header": {"Content-Type:application/json"}},
+				wantMethod:  http.MethodPost,
+				wantBody:    `{"jsonrpc":"2.0","id":1}`,
+				wantContent: "application/json",
+			},
+			{
+				name:       "POST with empty body",
+				query:      url.Values{"method": {http.MethodPost}},
+				wantMethod: http.MethodPost,
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				var gotMethod, gotBody, gotContent string
+				origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					gotMethod = r.Method
+					gotContent = r.Header.Get("Content-Type")
+					b, err := io.ReadAll(r.Body)
+					if err != nil {
+						t.Errorf("reading request body: %v", err)
+					}
+					gotBody = string(b)
+					_, _ = w.Write([]byte("ok"))
+				}))
+				defer origin.Close()
+
+				q := url.Values{"url": {origin.URL}, "roots": {"system"}}
+				for k, vals := range tc.query {
+					q[k] = vals
+				}
+				resp := doFetchQuery(t, q)
+				if resp["error"] != "" || resp["status"] != "200" {
+					t.Fatalf("fetch = status %q, error %q; want 200", resp["status"], resp["error"])
+				}
+				if gotMethod != tc.wantMethod {
+					t.Errorf("origin method = %q, want %q", gotMethod, tc.wantMethod)
+				}
+				if gotBody != tc.wantBody {
+					t.Errorf("origin body = %q, want %q", gotBody, tc.wantBody)
+				}
+				if gotContent != tc.wantContent {
+					t.Errorf("origin Content-Type = %q, want %q", gotContent, tc.wantContent)
+				}
+			})
+		}
+	})
+
+	t.Run("rejected parameters fail closed", func(t *testing.T) {
+		origin := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+			t.Error("fetch sent the request despite invalid method or body")
+		}))
+		defer origin.Close()
+
+		for _, tc := range []struct {
+			name    string
+			query   url.Values
+			wantErr string
+		}{
+			{"unsupported PUT", url.Values{"method": {http.MethodPut}}, "unknown method value"},
+			{"unsupported DELETE", url.Values{"method": {http.MethodDelete}}, "unknown method value"},
+			{"lowercase post", url.Values{"method": {"post"}}, "unknown method value"},
+			{"body with default GET", url.Values{"body": {"x"}}, "requires method=POST"},
+			{"body with explicit GET", url.Values{"method": {http.MethodGet}, "body": {"x"}}, "requires method=POST"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				tc.query.Set("url", origin.URL)
+				tc.query.Set("roots", "system")
+				resp := doFetchQuery(t, tc.query)
+				if !strings.Contains(resp["error"], tc.wantErr) {
+					t.Errorf("error = %q, want one mentioning %q", resp["error"], tc.wantErr)
+				}
+				if resp["status"] != "" {
+					t.Errorf("status = %q, want none", resp["status"])
+				}
+			})
+		}
+	})
+}
+
 // ?dial= moves only the connection: the URL's host still names the origin in
 // the Host header (and the SNI, for https), which is what lets a suite send a
 // ClientHello for an allowed name to an address that reaches nothing.

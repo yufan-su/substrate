@@ -1,0 +1,166 @@
+// Copyright 2026 The Agent Substrate Authors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+syntax = "proto3";
+
+package substrate.networkextension.v1;
+
+import "google/protobuf/struct.proto";
+
+option go_package = "go.ate.dev/substrate/api/networkextension/v1;networkextension";
+
+// ExternalProcessor inspects HTTP exchanges for the egress gateway.
+// The messages use a subset of Envoy v3 ext_proc's binary encoding.
+// The gRPC method path differs. Reserved tags protect omitted fields.
+service ExternalProcessor {
+  // Process opens one bidirectional stream per extension per HTTP exchange.
+  rpc Process(stream ProcessingRequest) returns (stream ProcessingResponse);
+}
+
+// ProcessingRequest carries one HTTP phase from the gateway to the extension.
+message ProcessingRequest {
+  reserved 1, 6 to 8, 11 to 13;
+  reserved "async_mode";
+
+  oneof request {
+    // The gateway sends approved headers after policy checks and before
+    // adding credentials.
+    HttpHeaders request_headers = 2;
+    // Only Observe receives response headers. Enforce has no matching reply.
+    HttpHeaders response_headers = 3;
+    // Enforce receives the complete, bounded upload if it requested one.
+    HttpBody request_body = 4;
+    // Each message carries one chunk of an authorized response, in order.
+    HttpBody response_body = 5;
+  }
+
+  // The first message carries the verified actor SPIFFE ID and UID.
+  map<string, google.protobuf.Struct> attributes = 9;
+
+  // True on every Observe message. The extension must not reply in this mode.
+  // The gateway must never wait for or act on observer replies.
+  bool observability_mode = 10;
+}
+
+// HttpHeaders starts the request or response direction of an exchange.
+message HttpHeaders {
+  reserved 2;
+
+  // The gateway must exclude credentials, cookies and raw query strings.
+  HeaderMap headers = 1;
+  // True if this direction ends at the headers.
+  bool end_of_stream = 3;
+}
+
+// HeaderMap preserves repeated names and entry order.
+message HeaderMap {
+  // The header entries as delivered by the gateway.
+  repeated HeaderValue headers = 1;
+}
+
+// HeaderValue carries one HTTP header or pseudo-header.
+message HeaderValue {
+  reserved 2;
+
+  // The lowercase header name.
+  string key = 1;
+  // The value need not be UTF-8.
+  bytes raw_value = 3 [debug_redact = true];
+}
+
+// HttpBody carries a buffered request or a streamed response chunk.
+message HttpBody {
+  reserved 3 to 5;
+
+  // Application messages can span multiple response chunks.
+  bytes body = 1 [debug_redact = true];
+  // True on the final chunk without trailers. Trailers can leave this false.
+  bool end_of_stream = 2;
+}
+
+// ProcessingResponse answers one Enforce phase. The gateway must fail closed
+// on a missing, late or unsupported decision. A clean close is not approval.
+message ProcessingResponse {
+  reserved 2, 5, 6, 8, 10 to 16;
+
+  oneof response {
+    // Continue to request body inspection if selected. Otherwise approve.
+    HeadersResponse request_headers = 1;
+    // Approve the complete request unchanged.
+    BodyResponse request_body = 3;
+    // Release this response chunk unchanged.
+    BodyResponse response_body = 4;
+    // Deny at request headers or request body, before reaching the origin.
+    ImmediateResponse immediate_response = 7;
+  }
+
+  // Only valid alongside `request_headers` and within the extension's grants.
+  // Without an override, Enforce keeps both body directions off.
+  ProcessingMode mode_override = 9;
+}
+
+// HeadersResponse acknowledges request headers by its presence.
+// An empty ProcessingResponse does not acknowledge anything.
+message HeadersResponse {
+  reserved 1;
+}
+
+// BodyResponse acknowledges one body message by its presence.
+message BodyResponse {
+  reserved 1;
+}
+
+// ProcessingMode selects body delivery for the rest of this exchange.
+message ProcessingMode {
+  reserved 1, 2, 5, 6;
+
+  // BodySendMode controls delivery in one direction.
+  enum BodySendMode {
+    reserved 3 to 5;
+
+    // Omit the body.
+    NONE = 0;
+    // Deliver each response chunk as it arrives.
+    STREAMED = 1;
+    // Hold the complete request for a decision. Fail closed on overflow.
+    BUFFERED = 2;
+  }
+
+  // Allow only `NONE` or `BUFFERED`.
+  BodySendMode request_body_mode = 3;
+  // Allow only `NONE` or `STREAMED`.
+  BodySendMode response_body_mode = 4;
+}
+
+// ImmediateResponse denies the request locally.
+message ImmediateResponse {
+  reserved 2 to 5;
+
+  // Required. Reject a missing status or any code other than `FORBIDDEN`.
+  HttpStatus status = 1;
+}
+
+// HttpStatus wraps the HTTP status code as in Envoy v3.
+message HttpStatus {
+  // StatusCode lists the supported HTTP denial codes.
+  enum StatusCode {
+    // The proto3 default is invalid for a denial.
+    EMPTY = 0;
+    // The extension refused this request.
+    FORBIDDEN = 403;
+  }
+
+  // The code to return to the caller.
+  StatusCode code = 1;
+}

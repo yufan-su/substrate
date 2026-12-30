@@ -51,6 +51,11 @@ func TestContextualTuples(t *testing.T) {
 			want:   []*openfgav1.TupleKey{parentGlobal("worker:w-1")},
 		},
 		{
+			name:   "egress_extension",
+			object: EgressExtensionObject("guard"),
+			want:   []*openfgav1.TupleKey{parentGlobal("egress_extension:guard")},
+		},
+		{
 			name:   "csi driver",
 			object: CSIDriverObject("csi-nfs"),
 			want:   []*openfgav1.TupleKey{parentGlobal("csi_driver:csi-nfs")},

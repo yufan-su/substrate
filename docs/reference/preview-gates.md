@@ -68,6 +68,14 @@ Enables HTTPS upstream client certificates and certificate-bound actor JWTs (`tl
 - Version: introduced in v1.1 (off by default).
 - Docs: [MintActorCertificate](api-guide.md#mintactorcertificate), [Actor JWTs](../guides/actor-jwts.md)
 
+### `EgressExtensions`
+
+Allows creating and updating `EgressExtension` registrations and `EgressExtensionPolicy` bindings, and configures the Envoy `atenet-egress` gateway to invoke registered `EgressExtension` services after `EgressPolicy` checks and before credential injection. Per-atespace destination routing via `EgressExtensionPolicy` is not applied yet. Authorized reads and deletes remain available with the gate off.
+
+- Enable: `--preview=EgressExtensions` on the server and client opt-in (`kubectl ate --preview` or `Ate-Preview-Allowed: true`).
+- Version: introduced in v1.2 (off by default).
+- Docs: [Egress extensions](resource-model.md#egress-extensions)
+
 ### `EgressTCPHostnameRules`
 
 Enables `tcp` egress rules matched by hostname. This is implemented by correlating DNS names with fake addresses in the worker so connections are tunneled to the egress gateway by name.

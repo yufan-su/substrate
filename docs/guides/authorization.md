@@ -125,6 +125,8 @@ one **atespace**.
 | Create, update, delete actors and actor templates | ✅ | | ✅ | ✅ | |
 | Resume, suspend, revert actors | ✅ | | ✅ | ✅ | |
 | Create, update, delete egress policies | ✅ | | ✅ | ✅ | |
+| Get and list egress extensions; get egress extension policies | ✅ | ✅ | | | |
+| Create, update, delete egress extensions and their policies | ✅ | | | | |
 | Create, publish, delete tags | ✅ | | ✅ | ✅ | |
 | Create an actor from a tag (`sourceTag`) | ✅ | | ✅ | ✅ | |
 | Get and list external volumes | ✅ | ✅ | ✅ | ✅ | ✅ |
@@ -150,7 +152,7 @@ leaves that role with no holder.
 | Role | Held by | Allows |
 |---|---|---|
 | `controller` | `ate-controller` | Create, get, list, update, delete and drain workers |
-| `egress_gateway` | `atenet-egress`, and any other SPIFFE IDs passed with `--egress-gateway-spiffe-id`, which ate-setup sets from `ATE_EGRESS_GATEWAY_EXTRA_SPIFFE_IDS` | Get actors and their egress policies; list actors across all atespaces; mint actor JWTs and certificates |
+| `egress_gateway` | `atenet-egress`, and any other SPIFFE IDs passed with `--egress-gateway-spiffe-id`, which ate-setup sets from `ATE_EGRESS_GATEWAY_EXTRA_SPIFFE_IDS` | Get actors and their egress policies; list actors across all atespaces; list egress extensions; mint actor JWTs and certificates |
 | `ingress_router` | `atenet-router`, and any other SPIFFE IDs passed with `--ingress-router-spiffe-id`. The flag replaces the default, so list `atenet-router` too. ate-setup passes `atenet-router` and the IDs of `ATE_INGRESS_ROUTER_EXTRA_SPIFFE_IDS` | Resume actors; list actors across all atespaces |
 | `api_server_sidecar` | the `ate-api-server` pod identity, which its sidecars share, today the objectstore control plugin | Get actors, to derive the snapshot prefixes a per-actor storage credential may cover |
 
@@ -209,6 +211,23 @@ viewer, and a global role holds the same role in every atespace. So
 | `GetActorEgressPolicy` | `can_get_egress_policy`, the actor | Viewer of its atespace; `atenet-egress`; `atelet` on the node hosting the actor |
 | `CreateActorEgressPolicy`, `UpdateActorEgressPolicy`, `DeleteActorEgressPolicy` | `can_create_egress_policy` / `can_update_egress_policy` / `can_delete_egress_policy`, the actor | Editor of its atespace |
 | `MintActorJwt`, `MintActorCertificate` | `can_mint_actor_jwt` / `can_mint_actor_certificate`, the actor | `atenet-egress` only |
+
+### Egress extensions
+
+Only global roles grant access to egress extensions and their policies, even
+though each policy belongs to an atespace. Deleting an atespace also deletes
+its policy. Registering or binding a Service grants it no API permissions.
+`atenet-egress` can list egress extensions to configure the Envoy egress
+dataplane when the `EgressExtensions` preview gate is enabled.
+
+| RPC | Permission, on | Allowed for |
+|---|---|---|
+| `CreateEgressExtension` | `can_create_egress_extension`, global | Global owner |
+| `ListEgressExtensions` | `can_list_egress_extensions`, global | Global viewer; `atenet-egress` |
+| `GetEgressExtension` | `can_get`, the extension | Global viewer |
+| `UpdateEgressExtension`, `DeleteEgressExtension` | `can_update` / `can_delete`, the extension | Global owner |
+| `GetAtespaceEgressExtensionPolicy` | `can_get_egress_extension_policy`, the atespace | Global viewer |
+| `CreateAtespaceEgressExtensionPolicy`, `UpdateAtespaceEgressExtensionPolicy`, `DeleteAtespaceEgressExtensionPolicy` | `can_create_egress_extension_policy` / `can_update_egress_extension_policy` / `can_delete_egress_extension_policy`, the atespace | Global owner |
 
 ### Tags
 

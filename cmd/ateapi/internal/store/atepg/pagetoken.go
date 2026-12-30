@@ -41,6 +41,7 @@ const (
 	kindWorkerAssign  resourceKind = "worker-assignment"
 	kindCSIDriver     resourceKind = "csi-driver"
 
+	kindEgressExtension     resourceKind = "egress-extension"
 	kindExternalVolumeClass resourceKind = "external-volume-class"
 )
 

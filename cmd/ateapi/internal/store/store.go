@@ -69,6 +69,11 @@ var (
 	ErrPreconditionRequired = errors.New("persistence: precondition required")
 )
 
+// ValidateEgressExtensionBindings checks a policy against its registrations,
+// keyed by name. It runs inside the write transaction and must not modify its
+// arguments. An error aborts the write and is returned unchanged.
+type ValidateEgressExtensionBindings func(*ateapi.EgressExtensionPolicy, map[string]*ateapi.EgressExtension) error
+
 // Interface defines the contract for the persistence layer storing actor state.
 type Interface interface {
 	// Stores a new actor in suspended state and returns the stored resource with
@@ -274,6 +279,34 @@ type Interface interface {
 	// precondition does not describe the policy the caller observed.
 	// Each precondition guard is optional: an unset one is not checked.
 	DeleteAtespaceAccessPolicy(ctx context.Context, name string, precondition Precondition) (*ateapi.AccessPolicy, error)
+
+	// CreateEgressExtension registers a global extension. Returns ErrAlreadyExists
+	// if the name is taken.
+	CreateEgressExtension(ctx context.Context, extension *ateapi.EgressExtension) (*ateapi.EgressExtension, error)
+	// GetEgressExtension returns the registration or ErrNotFound.
+	GetEgressExtension(ctx context.Context, name string) (*ateapi.EgressExtension, error)
+	// ListEgressExtensions lists registrations in name order.
+	ListEgressExtensions(ctx context.Context, opts ListOptions) (ListResponse[*ateapi.EgressExtension], error)
+	// UpdateEgressExtension requires both UID and version. The service layer
+	// enforces immutable fields in mutate.
+	UpdateEgressExtension(ctx context.Context, name string, precondition Precondition, mutate func(*ateapi.EgressExtension) error) (*ateapi.EgressExtension, error)
+	// DeleteEgressExtension returns ErrFailedPrecondition if any policy still
+	// references the extension. Each precondition guard is optional.
+	DeleteEgressExtension(ctx context.Context, name string, precondition Precondition) (*ateapi.EgressExtension, error)
+
+	// CreateAtespaceEgressExtensionPolicy creates the singleton, or returns
+	// ErrAlreadyExists if present. A missing atespace or registration returns
+	// ErrFailedPrecondition.
+	CreateAtespaceEgressExtensionPolicy(ctx context.Context, atespace string, policy *ateapi.EgressExtensionPolicy, validate ValidateEgressExtensionBindings) (*ateapi.EgressExtensionPolicy, error)
+	// GetAtespaceEgressExtensionPolicy returns the policy or ErrNotFound.
+	GetAtespaceEgressExtensionPolicy(ctx context.Context, atespace string) (*ateapi.EgressExtensionPolicy, error)
+	// UpdateAtespaceEgressExtensionPolicy replaces the policy and its bindings
+	// atomically. Both guards are required. A missing registration returns
+	// ErrFailedPrecondition.
+	UpdateAtespaceEgressExtensionPolicy(ctx context.Context, atespace string, precondition Precondition, mutate func(*ateapi.EgressExtensionPolicy) error, validate ValidateEgressExtensionBindings) (*ateapi.EgressExtensionPolicy, error)
+	// DeleteAtespaceEgressExtensionPolicy removes the policy and all bindings,
+	// as does deleting its atespace. Each precondition guard is optional.
+	DeleteAtespaceEgressExtensionPolicy(ctx context.Context, atespace string, precondition Precondition) (*ateapi.EgressExtensionPolicy, error)
 
 	// Stores a new CSIDriver and returns the stored resource with
 	// server-assigned metadata. Returns ErrAlreadyExists if metadata.name is

@@ -83,6 +83,10 @@ const (
 	// GateEgressClientCertificates controls HTTPS egress client authentication.
 	GateEgressClientCertificates Gate = "EgressClientCertificates"
 
+	// GateEgressExtensions controls creation and updates of egress extension
+	// registrations and policies.
+	GateEgressExtensions Gate = "EgressExtensions"
+
 	// GateEgressTCPHostnameRules controls tcp egress rules matched by hostname.
 	// This is implemented by correlating DNS names with fake addresses in the
 	// worker so connections are tunneled to the egress gateway by name.
@@ -143,6 +147,14 @@ var realGates = map[Gate]GateInfo{
 		Docs: []DocLink{
 			{Title: "MintActorCertificate", Path: "api-guide.md#mintactorcertificate"},
 			{Title: "Actor JWTs", Path: "../guides/actor-jwts.md"},
+		},
+	},
+	GateEgressExtensions: {
+		IntroducedIn: "v1.2",
+		ClientOptIn:  true,
+		Description:  "Allows creating and updating `EgressExtension` registrations and `EgressExtensionPolicy` bindings, and configures the Envoy `atenet-egress` gateway to invoke registered `EgressExtension` services after `EgressPolicy` checks and before credential injection. Per-atespace destination routing via `EgressExtensionPolicy` is not applied yet. Authorized reads and deletes remain available with the gate off.",
+		Docs: []DocLink{
+			{Title: "Egress extensions", Path: "resource-model.md#egress-extensions"},
 		},
 	},
 	GateEgressTCPHostnameRules: {
